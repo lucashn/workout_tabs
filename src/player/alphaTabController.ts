@@ -49,6 +49,9 @@ export class AlphaTabController {
   private pendingLoadedScore: alphaTab.model.Score | null = null;
   private resolvePendingScore: ((score: alphaTab.model.Score) => void) | null = null;
   private rejectPendingScore: ((err: Error) => void) | null = null;
+  private readonly handleResize = (): void => {
+    this.syncScrollOffset();
+  };
 
   constructor(
     container: HTMLElement,
@@ -144,6 +147,8 @@ export class AlphaTabController {
     settings.player.enableCursor = true;
     settings.player.enableUserInteraction = true;
     settings.player.scrollElement = this.scrollElement;
+    settings.player.scrollMode = alphaTab.ScrollMode.Continuous;
+    settings.player.scrollOffsetX = this.computeHorizontalScrollOffsetX();
     settings.player.soundFont = this.pendingCustomSoundFont
       ? ''
       : `${import.meta.env.BASE_URL}soundfont/sonivox.sf2`;
@@ -231,6 +236,8 @@ export class AlphaTabController {
     if (this.pendingCustomSoundFont) {
       api.loadSoundFont(new Uint8Array(this.pendingCustomSoundFont), false);
     }
+
+    window.addEventListener('resize', this.handleResize);
   }
 
   async loadTab(tab: TabRecord): Promise<alphaTab.model.Score> {
@@ -301,6 +308,7 @@ export class AlphaTabController {
     this.currentZoom = clampZoom(scale);
     if (this.api) {
       this.api.settings.display.scale = this.currentZoom;
+      this.api.settings.player.scrollOffsetX = this.computeHorizontalScrollOffsetX();
       this.api.updateSettings();
       this.api.render();
     }
@@ -329,6 +337,7 @@ export class AlphaTabController {
     this.layoutMode = mode;
     if (this.api) {
       this.api.settings.display.layoutMode = this.mapLayoutMode(mode);
+      this.api.settings.player.scrollOffsetX = this.computeHorizontalScrollOffsetX();
       this.api.updateSettings();
       this.api.render();
     }
@@ -452,8 +461,27 @@ export class AlphaTabController {
   }
 
   destroy(): void {
+    window.removeEventListener('resize', this.handleResize);
     this.api?.destroy();
     this.api = null;
+  }
+
+  private computeHorizontalScrollOffsetX(): number {
+    if (this.layoutMode !== 'horizontal') return 0;
+    const viewportWidth = this.scrollElement.clientWidth || window.innerWidth || 1024;
+    const desiredBarPadding = Math.round(280 * this.currentZoom);
+    const maxViewportShare = Math.round(viewportWidth * 0.3);
+    const offset = Math.max(80, Math.min(desiredBarPadding, maxViewportShare));
+    return -offset;
+  }
+
+  private syncScrollOffset(): void {
+    if (!this.api) return;
+    const nextOffset = this.computeHorizontalScrollOffsetX();
+    if (this.api.settings.player.scrollOffsetX !== nextOffset) {
+      this.api.settings.player.scrollOffsetX = nextOffset;
+      this.api.updateSettings();
+    }
   }
 
   private ticksToBarRange(startTick: number, endTick: number): PlaybackBarRange | null {
