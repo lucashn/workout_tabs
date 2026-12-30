@@ -1,0 +1,867 @@
+import type * as alphaTab from '@coderline/alphatab';
+import type {
+  DevicePreferences,
+  PlaybackBarRange,
+  TabRecord,
+  TrackSummary,
+  WorkoutRecord,
+} from '../types/models';
+import { BUILT_IN_TABS, encodeAlphaTex, type BuiltInTabDefinition } from '../samples/builtInTabs';
+import {
+  getTabById,
+  listAllTabMetadata,
+  listRecentTabs,
+  removeFromRecents,
+  saveTab,
+  touchTab,
+  updateTabMetadata,
+} from '../storage/tabRepository';
+import {
+  deleteWorkout,
+  listByTabId,
+  listWorkouts,
+  saveWorkout,
+  updateWorkoutProgress,
+} from '../storage/workoutRepository';
+import {
+  clearCustomSoundFont,
+  getCustomSoundFont,
+  saveCustomSoundFont,
+} from '../storage/soundfontStore';
+import { loadPreferences, savePreferences } from '../storage/preferences';
+import { exportBackup, importBackup } from '../storage/backup';
+import { AlphaTabController } from '../player/alphaTabController';
+import {
+  extractBarPositions,
+  extractBeatKeys,
+  getTrackFretboardInfo,
+} from '../fretboard/barNoteExtractor';
+import { WorkoutEngine, type WorkoutPlayerAdapter } from '../workouts/workoutEngine';
+import { WakeLockManager } from '../utils/wakeLock';
+import { attachKeyboardShortcuts } from '../utils/keyboardShortcuts';
+import { HomeView } from '../ui/homeView';
+import { PlayerView } from '../ui/playerView';
+import { OptionsDrawer, type OptionsDrawerState } from '../ui/optionsDrawer';
+import { LoopWorkoutPanel, type WorkoutFormDraft } from '../ui/loopWorkoutPanel';
+import { showToast } from '../ui/toast';
+
+function isAlphaTexFile(fileName: string): boolean {
+  return fileName.toLowerCase().endsWith('.tex');
+}
+
+function summarizeTracks(score: alphaTab.model.Score): TrackSummary[] {
+  return score.tracks.map((track, index) => {
+    const stave = track.staves[0];
+    return {
+      index,
+      name: track.name || `Trilha ${index + 1}`,
+      isPercussion: Boolean(stave?.isPercussion),
+      stringCount: stave?.tuning?.length ?? 0,
+    };
+  });
+}
+
+export class AppController {
+  private readonly rootEl: HTMLElement;
+  private readonly homeView: HomeView;
+  private readonly playerView: PlayerView;
+  private readonly optionsDrawer: OptionsDrawer;
+  private readonly loopWorkoutPanel: LoopWorkoutPanel;
+  private readonly player: AlphaTabController;
+  private readonly workoutEngine: WorkoutEngine;
+  private readonly wakeLock: WakeLockManager;
+
+  private readonly tabFileInput: HTMLInputElement;
+  private readonly sfFileInput: HTMLInputElement;
+  private readonly backupFileInput: HTMLInputElement;
+  private readonly dropOverlayEl: HTMLDivElement;
+
+  private preferences: DevicePreferences;
+  private customSoundFontName: string | null = null;
+  private activeView: 'home' | 'player' = 'home';
+  private activeTab: TabRecord | null = null;
+  private currentBar = 1;
+  private currentBarIndex = 0;
+  private currentStringCount = 0;
+  private currentTrackHasFrets = false;
+  private selectedRange: PlaybackBarRange | null = null;
+  private dragCounter = 0;
+  private detachShortcuts: (() => void) | null = null;
+
+  constructor(rootEl: HTMLElement) {
+    this.rootEl = rootEl;
+    this.preferences = loadPreferences();
+    this.applyThemeAttribute(this.preferences.theme);
+    this.wakeLock = new WakeLockManager();
+
+    // Hidden file pickers
+    this.tabFileInput = document.createElement('input');
+    this.tabFileInput.type = 'file';
+    this.tabFileInput.accept = '.gp,.gp3,.gp4,.gp5,.gpx,.gtp,.xml,.musicxml,.mxl,.cap,.tex';
+    this.tabFileInput.className = 'hidden';
+    this.tabFileInput.addEventListener('change', () => {
+      const file = this.tabFileInput.files?.[0];
+      this.tabFileInput.value = '';
+      if (file) void this.openExternalFile(file);
+    });
+
+    this.sfFileInput = document.createElement('input');
+    this.sfFileInput.type = 'file';
+    this.sfFileInput.accept = '.sf2,.sf3';
+    this.sfFileInput.className = 'hidden';
+    this.sfFileInput.addEventListener('change', () => {
+      const file = this.sfFileInput.files?.[0];
+      this.sfFileInput.value = '';
+      if (file) void this.handleImportSoundFont(file);
+    });
+
+    this.backupFileInput = document.createElement('input');
+    this.backupFileInput.type = 'file';
+    this.backupFileInput.accept = '.json,application/json';
+    this.backupFileInput.className = 'hidden';
+    this.backupFileInput.addEventListener('change', () => {
+      const file = this.backupFileInput.files?.[0];
+      this.backupFileInput.value = '';
+      if (file) void this.handleImportBackupFile(file);
+    });
+
+    this.dropOverlayEl = document.createElement('div');
+    this.dropOverlayEl.className = 'drop-overlay hidden';
+    this.dropOverlayEl.innerHTML = `
+      <div class="drop-overlay-card">
+        <h2>Solte a tablatura para abrir</h2>
+        <p>Formatos suportados: Guitar Pro, MusicXML e AlphaTex</p>
+      </div>
+    `;
+
+    // Views
+    this.homeView = new HomeView({
+      onOpenFileRequest: () => this.tabFileInput.click(),
+      onOpenTab: (id) => void this.openTabById(id),
+      onRemoveRecent: (id) => void this.handleRemoveRecent(id),
+      onOpenBuiltIn: (sample) => void this.openBuiltInTab(sample),
+      onStartWorkout: (w) => void this.openAndStartWorkout(w),
+      onDeleteWorkout: (id) => void this.handleDeleteWorkout(id),
+      onToggleTheme: () => this.setTheme(this.preferences.theme === 'dark' ? 'light' : 'dark'),
+      onExportBackup: () => void this.handleExportBackup(),
+      onImportBackup: () => this.backupFileInput.click(),
+    });
+
+    this.playerView = new PlayerView({
+      onBackHome: () => this.showHome(),
+      onSelectTrack: (idx) => this.handleTrackSelected(idx),
+      onZoomChange: (delta) => this.setZoom(this.preferences.zoom + delta),
+      onZoomReset: () => this.setZoom(1.0),
+      onToggleFretboard: () => this.setFretboardVisible(!this.preferences.fretboardVisible),
+      onOpenOptions: () => this.optionsDrawer.open(this.buildOptionsState()),
+      onPlayPause: () => this.handlePlayPause(),
+      onStop: () => this.player.stop(),
+      onPrevBar: () => this.navigateBar(-1),
+      onNextBar: () => this.navigateBar(1),
+      onSpeedDelta: (delta) => this.adjustSpeed(delta),
+      onSpeedReset: () => {
+        this.player.setPlaybackSpeed(1);
+        this.playerView.setSpeed(1);
+      },
+      onToggleLoop: () => this.toggleLoop(),
+      onToggleMetronome: () => this.toggleMetronome(),
+      onOpenLoopWorkout: () => void this.openLoopWorkoutModal(),
+      onWorkoutRepeatStep: () => this.workoutEngine.repeatStep(),
+      onWorkoutPrevStep: () => this.workoutEngine.previousStep(),
+      onWorkoutNextStep: () => this.workoutEngine.nextStep(),
+      onWorkoutRestart: () => this.workoutEngine.restart(),
+      onWorkoutExit: () => this.workoutEngine.exit(),
+    });
+
+    // AlphaTab Controller
+    this.player = new AlphaTabController(
+      this.playerView.alphaTabHost,
+      this.playerView.scrollViewport,
+      this.preferences.theme,
+      this.preferences.zoom,
+      {
+        onScoreLoaded: (score) => void this.handleScoreLoaded(score),
+        onSoundFontLoaded: () => {
+          this.playerView.setSoundFontStatus(true, this.customSoundFontName);
+        },
+        onPlayerStateChanged: (playing) => {
+          this.playerView.setPlaying(playing);
+          if (playing) {
+            void this.wakeLock.acquire();
+          } else {
+            void this.wakeLock.release();
+          }
+        },
+        onPlayedBeatChanged: (beat) => this.handlePlayedBeatChanged(beat),
+        onPositionChanged: (args) => {
+          const barNum = this.player.getBarNumberFromTick(args.currentTick);
+          if (barNum !== this.currentBar) {
+            this.currentBar = barNum;
+            this.playerView.setBarPosition(barNum, this.player.getBarCount());
+          }
+          this.workoutEngine.onPositionChanged(args.currentTick);
+        },
+        onPlayerFinished: () => {
+          this.workoutEngine.onPlayerFinished();
+        },
+        onPlaybackRangeBarsChanged: (range) => {
+          this.selectedRange = range;
+        },
+        onError: (message) => {
+          this.playerView.setLoading(false);
+          showToast(`Erro no alphaTab: ${message}`, 'error', 5000);
+        },
+      }
+    );
+
+    // Workout engine
+    const adapter: WorkoutPlayerAdapter = {
+      setTrack: (trackIndex) => {
+        this.handleTrackSelected(trackIndex);
+      },
+      setBarRange: (startBar, endBar) => {
+        this.selectedRange = { startBar, endBar };
+        return this.player.setPlaybackRangeByBars(startBar, endBar);
+      },
+      setPlaybackSpeed: (ratio) => {
+        this.player.setPlaybackSpeed(ratio);
+        this.playerView.setSpeed(ratio);
+      },
+      setLooping: (enabled) => {
+        this.player.setLooping(enabled);
+        this.playerView.setLooping(enabled);
+      },
+      setMetronome: (enabled) => {
+        this.player.setMetronome(enabled);
+        this.playerView.setMetronome(enabled);
+      },
+      setCountIn: (enabled) => {
+        this.player.setCountIn(enabled);
+      },
+      setTrackMute: (trackIndex, muted) => {
+        this.player.getMixer().setTrackMute(trackIndex, muted);
+      },
+      seekToTick: (tick) => this.player.seekToTick(tick),
+      play: () => this.player.play(),
+      pause: () => this.player.pause(),
+      stop: () => this.player.stop(),
+    };
+
+    this.workoutEngine = new WorkoutEngine(adapter, {
+      onStateChange: (state) => {
+        this.playerView.setWorkoutState(state, this.player.getBaseTempo());
+      },
+      onStepCompleted: (workoutId, speed) => {
+        void updateWorkoutProgress(workoutId, speed).then(() => {
+          void this.refreshHomeData();
+          void this.refreshLoopModalWorkouts();
+        });
+      },
+      onCompleted: (workout) => {
+        showToast(`Workout "${workout.name}" concluído! Meta de ${workout.targetSpeed}% atingida.`, 'success', 5500);
+      },
+    });
+
+    // Options drawer
+    this.optionsDrawer = new OptionsDrawer(this.buildOptionsState(), {
+      onClose: () => {},
+      onNotationProfileChange: (profile) => {
+        this.player.setNotationProfile(profile);
+        this.optionsDrawer.update(this.buildOptionsState());
+      },
+      onLayoutModeChange: (mode) => {
+        this.player.setLayoutMode(mode);
+        this.optionsDrawer.update(this.buildOptionsState());
+      },
+      onChordDiagramsChange: (enabled) => {
+        this.player.setChordDiagrams(enabled);
+        this.optionsDrawer.update(this.buildOptionsState());
+      },
+      onLyricsChange: (enabled) => {
+        this.player.setLyrics(enabled);
+        this.optionsDrawer.update(this.buildOptionsState());
+      },
+      onTransposeChange: (semitones) => {
+        this.player.setTranspose(semitones);
+        this.refreshFretboardBar(this.currentBarIndex);
+        this.optionsDrawer.update(this.buildOptionsState());
+      },
+      onTrackVolumeChange: (trackIndex, volume) => {
+        this.player.getMixer().setTrackVolume(trackIndex, volume);
+      },
+      onTrackMuteToggle: (trackIndex) => {
+        this.player.getMixer().toggleTrackMute(trackIndex);
+        this.optionsDrawer.update(this.buildOptionsState());
+      },
+      onTrackSoloToggle: (trackIndex) => {
+        this.player.getMixer().toggleTrackSolo(trackIndex);
+        this.optionsDrawer.update(this.buildOptionsState());
+      },
+      onMetronomeChange: (enabled) => {
+        this.player.setMetronome(enabled);
+        this.playerView.setMetronome(enabled);
+        this.optionsDrawer.update(this.buildOptionsState());
+      },
+      onCountInChange: (enabled) => {
+        this.player.setCountIn(enabled);
+        this.optionsDrawer.update(this.buildOptionsState());
+      },
+      onImportSoundFont: () => this.sfFileInput.click(),
+      onResetSoundFont: () => void this.handleResetSoundFont(),
+      onFretboardVisibleChange: (visible) => {
+        this.setFretboardVisible(visible);
+        this.optionsDrawer.update(this.buildOptionsState());
+      },
+      onFretboardLabelModeChange: (mode) => {
+        this.preferences = { ...this.preferences, fretboardLabelMode: mode };
+        savePreferences(this.preferences);
+        this.syncFretboardOptions();
+        this.optionsDrawer.update(this.buildOptionsState());
+      },
+      onFretboardLeftHandedChange: (leftHanded) => {
+        this.preferences = { ...this.preferences, fretboardLeftHanded: leftHanded };
+        savePreferences(this.preferences);
+        this.syncFretboardOptions();
+        this.optionsDrawer.update(this.buildOptionsState());
+      },
+      onThemeChange: (theme) => {
+        this.setTheme(theme);
+        this.optionsDrawer.update(this.buildOptionsState());
+      },
+      onExportBackup: () => void this.handleExportBackup(),
+      onImportBackup: () => this.backupFileInput.click(),
+    });
+
+    // Loop / Workout modal
+    this.loopWorkoutPanel = new LoopWorkoutPanel({
+      onApplySimpleLoop: (startBar, endBar) => {
+        this.workoutEngine.exit();
+        this.selectedRange = { startBar, endBar };
+        const { startTick } = this.player.setPlaybackRangeByBars(startBar, endBar);
+        this.player.setLooping(true);
+        this.player.seekToTick(startTick);
+        this.playerView.setLooping(true);
+        showToast(`Loop definido: compassos ${startBar}–${endBar}`, 'accent');
+      },
+      onClearSimpleLoop: () => {
+        this.selectedRange = null;
+        this.player.clearPlaybackRange();
+        this.player.setLooping(false);
+        this.playerView.setLooping(false);
+        showToast('Loop removido.');
+      },
+      onSaveWorkout: (draft) => void this.handleSaveWorkout(draft),
+      onStartWorkout: (draft) => void this.handleStartWorkoutFromDraft(draft),
+      onStartSavedWorkout: (workout) => {
+        this.workoutEngine.start(workout);
+      },
+      onDeleteSavedWorkout: (workoutId) => void this.handleDeleteWorkout(workoutId),
+    });
+
+    // Mount DOM
+    this.rootEl.appendChild(this.homeView.element);
+    this.rootEl.appendChild(this.playerView.element);
+    this.rootEl.appendChild(this.optionsDrawer.element);
+    this.rootEl.appendChild(this.loopWorkoutPanel.element);
+    this.rootEl.appendChild(this.tabFileInput);
+    this.rootEl.appendChild(this.sfFileInput);
+    this.rootEl.appendChild(this.backupFileInput);
+    this.rootEl.appendChild(this.dropOverlayEl);
+
+    this.playerView.setZoom(this.preferences.zoom);
+    this.syncFretboardOptions();
+    this.bindGlobalDragAndDrop();
+
+    this.detachShortcuts = attachKeyboardShortcuts({
+      isActive: () => this.activeView === 'player' && !this.optionsDrawer.getIsOpen(),
+      onPlayPause: () => this.handlePlayPause(),
+      onPrevBar: () => this.navigateBar(-1),
+      onNextBar: () => this.navigateBar(1),
+      onSpeedUp: () => this.adjustSpeed(5),
+      onSpeedDown: () => this.adjustSpeed(-5),
+      onToggleLoop: () => this.toggleLoop(),
+      onToggleMetronome: () => this.toggleMetronome(),
+    });
+  }
+
+  async bootstrap(): Promise<void> {
+    try {
+      const customSf = await getCustomSoundFont();
+      if (customSf) {
+        this.customSoundFontName = customSf.fileName;
+        this.player.setPendingCustomSoundFont(customSf.data);
+      }
+    } catch {
+      // ignore IndexedDB read error during init
+    }
+
+    await this.refreshHomeData();
+    this.setupFileHandlingLaunchQueue();
+  }
+
+  destroy(): void {
+    this.detachShortcuts?.();
+    this.wakeLock.destroy();
+    this.player.destroy();
+  }
+
+  private async refreshHomeData(): Promise<void> {
+    const [recents, allMeta, workouts] = await Promise.all([
+      listRecentTabs(),
+      listAllTabMetadata(),
+      listWorkouts(),
+    ]);
+    const allTabs = new Map(allMeta.map((t) => [t.id, t]));
+    this.homeView.setData({
+      recents,
+      allTabs,
+      workouts,
+      samples: BUILT_IN_TABS,
+      theme: this.preferences.theme,
+    });
+  }
+
+  private async refreshLoopModalWorkouts(): Promise<void> {
+    if (!this.activeTab) return;
+    const saved = await listByTabId(this.activeTab.id);
+    this.loopWorkoutPanel.updateSavedWorkouts(saved);
+  }
+
+  private showHome(): void {
+    this.workoutEngine.exit();
+    this.player.stop();
+    void this.wakeLock.release();
+    this.activeView = 'home';
+    this.playerView.hide();
+    this.homeView.element.classList.remove('hidden');
+    void this.refreshHomeData();
+  }
+
+  private showPlayer(): void {
+    this.activeView = 'player';
+    this.homeView.element.classList.add('hidden');
+    this.playerView.show();
+  }
+
+  async openExternalFile(file: File): Promise<void> {
+    try {
+      const data = await file.arrayBuffer();
+      const format = isAlphaTexFile(file.name) ? 'alphatex' : 'binary';
+      const saved = await saveTab({
+        fileName: file.name,
+        format,
+        data,
+        title: file.name.replace(/\.[^.]+$/, ''),
+        artist: '',
+        album: '',
+        tracks: [],
+        barCount: 0,
+      });
+      await this.loadTabRecord(saved);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      showToast(`Não foi possível abrir "${file.name}": ${message}`, 'error', 5000);
+    }
+  }
+
+  private async openBuiltInTab(sample: BuiltInTabDefinition): Promise<void> {
+    const data = encodeAlphaTex(sample.alphaTex);
+    const saved = await saveTab({
+      fileName: sample.fileName,
+      format: 'alphatex',
+      data,
+      title: sample.title,
+      artist: sample.artist,
+      album: sample.album,
+      tracks: sample.tracks,
+      barCount: sample.barCount,
+      isBuiltIn: true,
+    });
+    await this.loadTabRecord(saved);
+  }
+
+  private async openTabById(tabId: string): Promise<void> {
+    const record = await getTabById(tabId);
+    if (!record) {
+      showToast('Tablatura não encontrada no armazenamento local.', 'error');
+      await this.refreshHomeData();
+      return;
+    }
+    await touchTab(tabId);
+    await this.loadTabRecord(record);
+  }
+
+  private async openAndStartWorkout(workout: WorkoutRecord): Promise<void> {
+    const record = await getTabById(workout.tabId);
+    if (!record) {
+      showToast('A tablatura vinculada a este workout não está disponível.', 'error');
+      return;
+    }
+    await this.loadTabRecord(record);
+    this.workoutEngine.start(workout);
+  }
+
+  private async loadTabRecord(record: TabRecord): Promise<void> {
+    this.workoutEngine.exit();
+    this.activeTab = record;
+    this.selectedRange = null;
+    this.currentBar = 1;
+    this.currentBarIndex = 0;
+    this.showPlayer();
+    this.playerView.setLoading(true, `Carregando "${record.title}"...`);
+    this.playerView.setSpeed(1);
+    this.playerView.setLooping(false);
+
+    try {
+      await this.player.loadTab(record);
+      this.playerView.setLoading(false);
+    } catch (err) {
+      this.playerView.setLoading(false);
+      const message = err instanceof Error ? err.message : String(err);
+      showToast(`Erro ao carregar tablatura: ${message}`, 'error', 5000);
+    }
+  }
+
+  private async handleScoreLoaded(score: alphaTab.model.Score): Promise<void> {
+    const tracks = summarizeTracks(score);
+    const barCount = score.masterBars.length;
+    const title = score.title || this.activeTab?.title || 'Sem título';
+    const artist = score.artist || this.activeTab?.artist || '';
+    const album = score.album || this.activeTab?.album || '';
+
+    if (this.activeTab) {
+      this.activeTab = { ...this.activeTab, title, artist, album, tracks, barCount };
+      await updateTabMetadata(this.activeTab.id, { title, artist, album, tracks, barCount });
+    }
+
+    this.playerView.setScoreInfo(title, artist, tracks, 0);
+    this.playerView.setBarPosition(1, barCount);
+    this.playerView.setSoundFontStatus(this.player.isSoundFontReady(), this.customSoundFontName);
+    this.playerView.setMetronome(this.player.getMixer().isMetronomeEnabled());
+    this.syncFretboardToTrack(0);
+    void this.refreshHomeData();
+  }
+
+  private handleTrackSelected(trackIndex: number): void {
+    this.player.selectTrack(trackIndex);
+    this.playerView.setSelectedTrackIndex(trackIndex);
+    this.syncFretboardToTrack(trackIndex);
+  }
+
+  private syncFretboardToTrack(_trackIndex: number): void {
+    const track = this.player.getSelectedTrack();
+    const info = getTrackFretboardInfo(track);
+    this.currentTrackHasFrets = info.hasFrets;
+    this.currentStringCount = info.stringCount;
+    this.playerView.fretboard.setTrackInfo(info);
+    this.playerView.setFretboardToggleState(this.preferences.fretboardVisible, info.hasFrets);
+    if (info.hasFrets) {
+      this.refreshFretboardBar(this.currentBarIndex);
+    }
+  }
+
+  private refreshFretboardBar(barIndex: number): void {
+    const track = this.player.getSelectedTrack();
+    if (!track || !this.currentTrackHasFrets) return;
+    const transpose = this.player.getTransposeSemitones();
+    const positions = extractBarPositions(track, barIndex, transpose);
+    const cacheKey = `${this.activeTab?.id ?? ''}|${this.player.getSelectedTrackIndex()}|${barIndex}|${transpose}`;
+    this.playerView.fretboard.setBarPositions(positions, barIndex + 1, cacheKey);
+  }
+
+  private handlePlayedBeatChanged(beat: alphaTab.model.Beat): void {
+    const barIndex = beat.voice?.bar?.index ?? this.currentBarIndex;
+    if (barIndex !== this.currentBarIndex) {
+      this.currentBarIndex = barIndex;
+      this.refreshFretboardBar(barIndex);
+    }
+    if (this.currentTrackHasFrets) {
+      const keys = extractBeatKeys(beat, this.currentStringCount);
+      this.playerView.fretboard.setActiveKeys(keys);
+    }
+  }
+
+  private handlePlayPause(): void {
+    const ws = this.workoutEngine.getState();
+    if (ws.status === 'playing') {
+      this.workoutEngine.pause();
+      return;
+    }
+    if (ws.status === 'paused') {
+      this.workoutEngine.resume();
+      return;
+    }
+    this.player.playPause();
+  }
+
+  private navigateBar(delta: number): void {
+    const total = Math.max(1, this.player.getBarCount());
+    const next = Math.max(1, Math.min(total, this.currentBar + delta));
+    this.currentBar = next;
+    this.currentBarIndex = next - 1;
+    this.player.seekToBar(next);
+    this.playerView.setBarPosition(next, total);
+    this.refreshFretboardBar(this.currentBarIndex);
+    this.playerView.fretboard.setActiveKeys(new Set());
+  }
+
+  private adjustSpeed(deltaPercent: number): void {
+    const currentPercent = Math.round(this.player.getPlaybackSpeed() * 100);
+    const nextPercent = Math.max(10, Math.min(250, currentPercent + deltaPercent));
+    const ratio = nextPercent / 100;
+    this.player.setPlaybackSpeed(ratio);
+    this.playerView.setSpeed(ratio);
+  }
+
+  private toggleLoop(): void {
+    const next = !this.player.getIsLooping();
+    this.player.setLooping(next);
+    this.playerView.setLooping(next);
+  }
+
+  private toggleMetronome(): void {
+    const next = !this.player.getMixer().isMetronomeEnabled();
+    this.player.setMetronome(next);
+    this.playerView.setMetronome(next);
+    if (this.optionsDrawer.getIsOpen()) {
+      this.optionsDrawer.update(this.buildOptionsState());
+    }
+  }
+
+  private setZoom(scale: number): void {
+    const applied = this.player.setZoom(scale);
+    this.preferences = { ...this.preferences, zoom: applied };
+    savePreferences(this.preferences);
+    this.playerView.setZoom(applied);
+  }
+
+  private setFretboardVisible(visible: boolean): void {
+    this.preferences = { ...this.preferences, fretboardVisible: visible };
+    savePreferences(this.preferences);
+    this.syncFretboardOptions();
+    this.playerView.setFretboardToggleState(visible, this.currentTrackHasFrets);
+  }
+
+  private syncFretboardOptions(): void {
+    this.playerView.fretboard.setOptions({
+      visible: this.preferences.fretboardVisible,
+      labelMode: this.preferences.fretboardLabelMode,
+      leftHanded: this.preferences.fretboardLeftHanded,
+    });
+  }
+
+  private setTheme(theme: 'dark' | 'light'): void {
+    this.preferences = { ...this.preferences, theme };
+    savePreferences(this.preferences);
+    this.applyThemeAttribute(theme);
+    this.player.setTheme(theme);
+    void this.refreshHomeData();
+  }
+
+  private applyThemeAttribute(theme: 'dark' | 'light'): void {
+    document.documentElement.setAttribute('data-theme', theme);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute('content', theme === 'dark' ? '#0f1117' : '#f4f6fa');
+    }
+  }
+
+  private buildOptionsState(): OptionsDrawerState {
+    return {
+      notationProfile: this.player.getNotationProfile(),
+      layoutMode: this.player.getLayoutMode(),
+      chordDiagrams: this.player.getChordDiagrams(),
+      lyrics: this.player.getLyrics(),
+      transposeSemitones: this.player.getTransposeSemitones(),
+      metronomeEnabled: this.player.getMixer().isMetronomeEnabled(),
+      countInEnabled: this.player.getMixer().isCountInEnabled(),
+      customSoundFontName: this.customSoundFontName,
+      tracks: this.player.getMixer().getStates(),
+      preferences: this.preferences,
+    };
+  }
+
+  private async openLoopWorkoutModal(): Promise<void> {
+    if (!this.activeTab) return;
+    const savedWorkouts = await listByTabId(this.activeTab.id);
+    const track = this.player.getSelectedTrack();
+    this.loopWorkoutPanel.open({
+      tabId: this.activeTab.id,
+      trackIndex: this.player.getSelectedTrackIndex(),
+      trackName: track?.name || `Trilha ${this.player.getSelectedTrackIndex() + 1}`,
+      barCount: Math.max(1, this.player.getBarCount()),
+      currentBar: this.currentBar,
+      selectedRange: this.selectedRange,
+      savedWorkouts,
+    });
+  }
+
+  private async buildWorkoutFromDraft(draft: WorkoutFormDraft): Promise<WorkoutRecord> {
+    const now = Date.now();
+    const existingList = this.activeTab ? await listByTabId(this.activeTab.id) : [];
+    const existing = draft.editingId
+      ? existingList.find((w) => w.id === draft.editingId)
+      : undefined;
+
+    return {
+      id: existing?.id ?? crypto.randomUUID(),
+      tabId: this.activeTab?.id ?? '',
+      name: draft.name,
+      trackIndex: this.player.getSelectedTrackIndex(),
+      startBar: draft.startBar,
+      endBar: draft.endBar,
+      startSpeed: draft.startSpeed,
+      targetSpeed: draft.targetSpeed,
+      stepPercent: draft.stepPercent,
+      repeatsPerStep: draft.repeatsPerStep,
+      metronomeEnabled: draft.metronomeEnabled,
+      muteSelectedTrack: draft.muteSelectedTrack,
+      lastPracticedAt: existing?.lastPracticedAt ?? null,
+      bestSpeedPercent: existing?.bestSpeedPercent ?? null,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+    };
+  }
+
+  private async handleSaveWorkout(draft: WorkoutFormDraft): Promise<void> {
+    if (!this.activeTab) return;
+    const record = await this.buildWorkoutFromDraft(draft);
+    await saveWorkout(record);
+    showToast(`Workout "${record.name}" salvo!`, 'success');
+    await this.refreshLoopModalWorkouts();
+    await this.refreshHomeData();
+  }
+
+  private async handleStartWorkoutFromDraft(draft: WorkoutFormDraft): Promise<void> {
+    if (!this.activeTab) return;
+    const record = await this.buildWorkoutFromDraft(draft);
+    this.workoutEngine.start(record);
+  }
+
+  private async handleRemoveRecent(tabId: string): Promise<void> {
+    const result = await removeFromRecents(tabId);
+    if (result.deletedBinary) {
+      showToast('Tablatura removida.');
+    } else {
+      showToast('Removida de Recentes (mantida offline para seus workouts vinculados).', 'accent', 4500);
+    }
+    await this.refreshHomeData();
+  }
+
+  private async handleDeleteWorkout(workoutId: string): Promise<void> {
+    await deleteWorkout(workoutId);
+    showToast('Workout excluído.');
+    await this.refreshLoopModalWorkouts();
+    await this.refreshHomeData();
+  }
+
+  private async handleImportSoundFont(file: File): Promise<void> {
+    try {
+      const data = await file.arrayBuffer();
+      await saveCustomSoundFont(file.name, data);
+      this.customSoundFontName = file.name;
+      this.player.loadCustomSoundFont(data);
+      this.playerView.setSoundFontStatus(false, file.name);
+      this.optionsDrawer.update(this.buildOptionsState());
+      showToast(`SoundFont "${file.name}" importado e salvo offline!`, 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showToast(`Erro ao importar SoundFont: ${msg}`, 'error');
+    }
+  }
+
+  private async handleResetSoundFont(): Promise<void> {
+    await clearCustomSoundFont();
+    this.customSoundFontName = null;
+    this.player.resetDefaultSoundFont();
+    this.playerView.setSoundFontStatus(false, null);
+    this.optionsDrawer.update(this.buildOptionsState());
+    showToast('SoundFont padrão (sonivox.sf2) restaurado.');
+  }
+
+  private async handleExportBackup(): Promise<void> {
+    try {
+      const payload = await exportBackup();
+      const json = JSON.stringify(payload);
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const stamp = new Date().toISOString().slice(0, 10);
+      a.href = url;
+      a.download = `workout-tabs-backup-${stamp}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast(
+        `Backup exportado: ${payload.workouts.length} workout(s) e ${payload.tabs.length} tablatura(s).`,
+        'success'
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showToast(`Erro ao exportar backup: ${msg}`, 'error');
+    }
+  }
+
+  private async handleImportBackupFile(file: File): Promise<void> {
+    try {
+      const text = await file.text();
+      const result = await importBackup(text);
+      await this.refreshHomeData();
+      await this.refreshLoopModalWorkouts();
+      showToast(
+        `Backup importado: ${result.importedWorkouts} workout(s) e ${result.importedTabs} tablatura(s).`,
+        'success'
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showToast(`Erro ao importar backup: ${msg}`, 'error', 5000);
+    }
+  }
+
+  private bindGlobalDragAndDrop(): void {
+    window.addEventListener('dragenter', (e) => {
+      if (!e.dataTransfer?.types.includes('Files')) return;
+      e.preventDefault();
+      this.dragCounter += 1;
+      this.dropOverlayEl.classList.remove('hidden');
+    });
+
+    window.addEventListener('dragover', (e) => {
+      if (!e.dataTransfer?.types.includes('Files')) return;
+      e.preventDefault();
+    });
+
+    window.addEventListener('dragleave', () => {
+      this.dragCounter = Math.max(0, this.dragCounter - 1);
+      if (this.dragCounter === 0) {
+        this.dropOverlayEl.classList.add('hidden');
+      }
+    });
+
+    window.addEventListener('drop', (e) => {
+      e.preventDefault();
+      this.dragCounter = 0;
+      this.dropOverlayEl.classList.add('hidden');
+      const file = e.dataTransfer?.files?.[0];
+      if (file) {
+        void this.openExternalFile(file);
+      }
+    });
+  }
+
+  private setupFileHandlingLaunchQueue(): void {
+    const win = window as unknown as {
+      launchQueue?: {
+        setConsumer: (
+          consumer: (params: { files?: Array<{ getFile: () => Promise<File> }> }) => void
+        ) => void;
+      };
+    };
+    if (!win.launchQueue) return;
+
+    win.launchQueue.setConsumer((launchParams) => {
+      const firstHandle = launchParams.files?.[0];
+      if (!firstHandle) return;
+      void firstHandle.getFile().then((file) => this.openExternalFile(file));
+    });
+  }
+}
