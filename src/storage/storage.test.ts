@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { resetDbConnection } from './db';
-import { sha256Hex } from './hash';
+import { generateId, sha256Hex, sha256HexFallback } from './hash';
 import { getTabById, listRecentTabs, removeFromRecents, saveTab } from './tabRepository';
 import { deleteWorkout, listWorkouts, saveWorkout, updateWorkoutProgress } from './workoutRepository';
 import { exportBackup, importBackup } from './backup';
@@ -21,12 +21,16 @@ describe('storage layer', () => {
     });
   });
 
-  it('computes deterministic SHA-256 hex digests', async () => {
+  it('computes deterministic SHA-256 hex digests matching pure fallback', async () => {
+    const abc = makeBytes('abc');
+    const nativeAbc = await sha256Hex(abc);
+    const fallbackAbc = sha256HexFallback(abc);
+    expect(nativeAbc).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+    expect(fallbackAbc).toBe(nativeAbc);
+
     const buf = makeBytes('workout-tabs-test');
-    const a = await sha256Hex(buf);
-    const b = await sha256Hex(buf);
-    expect(a).toBe(b);
-    expect(a).toHaveLength(64);
+    expect(sha256HexFallback(buf)).toBe(await sha256Hex(buf));
+    expect(generateId()).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   });
 
   it('deduplicates tabs by SHA-256 and enforces workout retention policy', async () => {

@@ -7,6 +7,7 @@ import type {
   WorkoutRecord,
 } from '../types/models';
 import { BUILT_IN_TABS, encodeAlphaTex, type BuiltInTabDefinition } from '../samples/builtInTabs';
+import { generateId } from '../storage/hash';
 import {
   getTabById,
   listAllTabMetadata,
@@ -47,6 +48,28 @@ import { showToast } from '../ui/toast';
 
 function isAlphaTexFile(fileName: string): boolean {
   return fileName.toLowerCase().endsWith('.tex');
+}
+
+async function readFileAsArrayBuffer(file: File): Promise<ArrayBuffer> {
+  if (typeof file.arrayBuffer === 'function') {
+    try {
+      return await file.arrayBuffer();
+    } catch {
+      // Fall back to FileReader for some mobile/Drive content providers
+    }
+  }
+  return new Promise<ArrayBuffer>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (reader.result instanceof ArrayBuffer) {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Não foi possível ler o conteúdo do arquivo.'));
+      }
+    };
+    reader.onerror = () => reject(reader.error ?? new Error('Erro ao ler o arquivo.'));
+    reader.readAsArrayBuffer(file);
+  });
 }
 
 function summarizeTracks(score: alphaTab.model.Score): TrackSummary[] {
@@ -95,9 +118,12 @@ export class AppController {
     this.wakeLock = new WakeLockManager();
 
     // Hidden file pickers
+    // Include application/octet-stream for Google Drive / Files without using "*/*"
+    // (which makes Android prompt for camera/microphone permissions).
     this.tabFileInput = document.createElement('input');
     this.tabFileInput.type = 'file';
-    this.tabFileInput.accept = '.gp,.gp3,.gp4,.gp5,.gpx,.gtp,.xml,.musicxml,.mxl,.cap,.tex';
+    this.tabFileInput.accept =
+      '.gp,.gp3,.gp4,.gp5,.gpx,.gtp,.xml,.musicxml,.mxl,.cap,.tex,application/octet-stream';
     this.tabFileInput.className = 'hidden';
     this.tabFileInput.addEventListener('change', () => {
       const file = this.tabFileInput.files?.[0];
@@ -445,7 +471,7 @@ export class AppController {
 
   async openExternalFile(file: File): Promise<void> {
     try {
-      const data = await file.arrayBuffer();
+      const data = await readFileAsArrayBuffer(file);
       const format = isAlphaTexFile(file.name) ? 'alphatex' : 'binary';
       const saved = await saveTab({
         fileName: file.name,
@@ -465,40 +491,55 @@ export class AppController {
   }
 
   private async openBuiltInTab(sample: BuiltInTabDefinition): Promise<void> {
-    const data = encodeAlphaTex(sample.alphaTex);
-    const saved = await saveTab({
-      fileName: sample.fileName,
-      format: 'alphatex',
-      data,
-      title: sample.title,
-      artist: sample.artist,
-      album: sample.album,
-      tracks: sample.tracks,
-      barCount: sample.barCount,
-      isBuiltIn: true,
-    });
-    await this.loadTabRecord(saved);
+    try {
+      const data = encodeAlphaTex(sample.alphaTex);
+      const saved = await saveTab({
+        fileName: sample.fileName,
+        format: 'alphatex',
+        data,
+        title: sample.title,
+        artist: sample.artist,
+        album: sample.album,
+        tracks: sample.tracks,
+        barCount: sample.barCount,
+        isBuiltIn: true,
+      });
+      await this.loadTabRecord(saved);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      showToast(`Não foi possível abrir o exemplo: ${message}`, 'error', 5000);
+    }
   }
 
   private async openTabById(tabId: string): Promise<void> {
-    const record = await getTabById(tabId);
-    if (!record) {
-      showToast('Tablatura não encontrada no armazenamento local.', 'error');
-      await this.refreshHomeData();
-      return;
+    try {
+      const record = await getTabById(tabId);
+      if (!record) {
+        showToast('Tablatura não encontrada no armazenamento local.', 'error');
+        await this.refreshHomeData();
+        return;
+      }
+      await touchTab(tabId);
+      await this.loadTabRecord(record);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      showToast(`Erro ao abrir tablatura: ${message}`, 'error', 5000);
     }
-    await touchTab(tabId);
-    await this.loadTabRecord(record);
   }
 
   private async openAndStartWorkout(workout: WorkoutRecord): Promise<void> {
-    const record = await getTabById(workout.tabId);
-    if (!record) {
-      showToast('A tablatura vinculada a este workout não está disponível.', 'error');
-      return;
+    try {
+      const record = await getTabById(workout.tabId);
+      if (!record) {
+        showToast('A tablatura vinculada a este workout não está disponível.', 'error');
+        return;
+      }
+      await this.loadTabRecord(record);
+      this.workoutEngine.start(workout);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      showToast(`Erro ao iniciar workout: ${message}`, 'error', 5000);
     }
-    await this.loadTabRecord(record);
-    this.workoutEngine.start(workout);
   }
 
   private async loadTabRecord(record: TabRecord): Promise<void> {
@@ -704,7 +745,7 @@ export class AppController {
       : undefined;
 
     return {
-      id: existing?.id ?? crypto.randomUUID(),
+      id: existing?.id ?? generateId(),
       tabId: this.activeTab?.id ?? '',
       name: draft.name,
       trackIndex: this.player.getSelectedTrackIndex(),
