@@ -240,6 +240,8 @@ export class AppController {
       }
     );
 
+    this.player.getMixer().setMasterVolume(this.preferences.masterVolume);
+
     // Workout engine
     const adapter: WorkoutPlayerAdapter = {
       setTrack: (trackIndex) => {
@@ -314,6 +316,11 @@ export class AppController {
       },
       onTrackVolumeChange: (trackIndex, volume) => {
         this.player.getMixer().setTrackVolume(trackIndex, volume);
+      },
+      onMasterVolumeChange: (volume) => {
+        const applied = this.player.getMixer().setMasterVolume(volume);
+        this.preferences = { ...this.preferences, masterVolume: applied };
+        savePreferences(this.preferences);
       },
       onTrackMuteToggle: (trackIndex) => {
         this.player.getMixer().toggleTrackMute(trackIndex);

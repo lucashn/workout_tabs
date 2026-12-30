@@ -7,6 +7,7 @@ export class MixerController {
   private states: TrackMixerState[] = [];
   private metronomeEnabled = false;
   private countInEnabled = false;
+  private masterVolume = 2.0;
 
   constructor(getApi: () => alphaTab.AlphaTabApi | null) {
     this.getApi = getApi;
@@ -24,6 +25,7 @@ export class MixerController {
 
     const api = this.getApi();
     if (api && tracks.length > 0) {
+      api.masterVolume = this.masterVolume;
       api.changeTrackVolume(tracks, 1);
       api.changeTrackMute(tracks, false);
       api.changeTrackSolo(tracks, false);
@@ -97,5 +99,19 @@ export class MixerController {
 
   isCountInEnabled(): boolean {
     return this.countInEnabled;
+  }
+
+  setMasterVolume(volume: number): number {
+    const clamped = Math.round(Math.max(0, Math.min(3.0, volume)) * 10) / 10;
+    this.masterVolume = clamped;
+    const api = this.getApi();
+    if (api) {
+      api.masterVolume = clamped;
+    }
+    return clamped;
+  }
+
+  getMasterVolume(): number {
+    return this.masterVolume;
   }
 }

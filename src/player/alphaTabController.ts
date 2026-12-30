@@ -187,6 +187,7 @@ export class AlphaTabController {
     });
 
     api.playerReady.on(() => {
+      api.masterVolume = this.mixer.getMasterVolume();
       this.events.onPlayerReady?.();
     });
 

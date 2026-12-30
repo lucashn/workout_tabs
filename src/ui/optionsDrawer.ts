@@ -31,6 +31,7 @@ export interface OptionsDrawerCallbacks {
   onTrackVolumeChange: (trackIndex: number, volume: number) => void;
   onTrackMuteToggle: (trackIndex: number) => void;
   onTrackSoloToggle: (trackIndex: number) => void;
+  onMasterVolumeChange: (volume: number) => void;
   onMetronomeChange: (enabled: boolean) => void;
   onCountInChange: (enabled: boolean) => void;
   onImportSoundFont: () => void;
@@ -128,6 +129,22 @@ export class OptionsDrawer {
 
           <section class="drawer-section">
             <h3>Mixer &amp; Áudio</h3>
+            <div class="mixer-row">
+              <div class="mixer-row-top">
+                <span class="mixer-track-name">Volume geral (Boost)</span>
+                <span class="badge badge-accent" data-role="master-vol-label">${Math.round(p.masterVolume * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                class="mixer-slider"
+                min="0"
+                max="3"
+                step="0.1"
+                value="${p.masterVolume}"
+                data-role="master-volume"
+                aria-label="Volume geral"
+              />
+            </div>
             <div class="setting-row">
               <span class="setting-label">Metrônomo</span>
               <button type="button" class="toggle${s.metronomeEnabled ? ' is-on' : ''}" data-toggle="metronome" aria-pressed="${s.metronomeEnabled}" aria-label="Alternar metrônomo"></button>
@@ -274,6 +291,16 @@ export class OptionsDrawer {
       btn.addEventListener('click', () => {
         this.callbacks.onTrackSoloToggle(Number(btn.dataset.solo));
       });
+    });
+
+    const masterVolInput = this.element.querySelector<HTMLInputElement>('[data-role="master-volume"]');
+    const masterVolLabel = this.element.querySelector<HTMLElement>('[data-role="master-vol-label"]');
+    masterVolInput?.addEventListener('input', () => {
+      const value = Number(masterVolInput.value);
+      if (masterVolLabel) {
+        masterVolLabel.textContent = `${Math.round(value * 100)}%`;
+      }
+      this.callbacks.onMasterVolumeChange(value);
     });
 
     this.element.querySelectorAll<HTMLInputElement>('[data-volume]').forEach((input) => {

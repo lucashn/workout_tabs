@@ -59,6 +59,7 @@ export type PlayerLayoutMode = 'horizontal' | 'page';
 export interface DevicePreferences {
   theme: ThemeMode;
   zoom: number;
+  masterVolume: number;
   fretboardVisible: boolean;
   fretboardLabelMode: FretboardLabelMode;
   fretboardLeftHanded: boolean;
