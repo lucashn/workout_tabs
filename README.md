@@ -151,3 +151,9 @@ Ao publicar a pasta `dist/` em qualquer servidor estático com **HTTPS** (ou via
 - **Tablatura & Síntese:** [`@coderline/alphatab`](https://alphatab.net/) + `@coderline/alphatab-vite`
 - **Build & PWA:** [Vite](https://vite.dev/) + [`vite-plugin-pwa`](https://vite-pwa-org.netlify.app/)
 - **Testes:** [Vitest](https://vitest.dev/) + `fake-indexeddb`
+
+---
+
+## Licença
+
+Este projeto está licenciado sob a **GNU General Public License v3.0 (GPLv3)** — consulte o arquivo [LICENSE](./LICENSE) ou [gnu.org/licenses/gpl-3.0](https://www.gnu.org/licenses/gpl-3.0.html) para mais detalhes.
