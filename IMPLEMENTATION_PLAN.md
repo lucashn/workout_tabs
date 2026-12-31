@@ -38,6 +38,11 @@ flowchart TD
 c:\dev\workout_tabs\
 ├── AGENTS.md
 ├── IMPLEMENTATION_PLAN.md
+├── README.md
+├── LICENSE                       # GNU GPLv3
+├── .github/
+│   └── workflows/
+│       └── deploy.yml            # Deploy automático no GitHub Pages
 ├── index.html
 ├── package.json
 ├── tsconfig.json
@@ -58,11 +63,11 @@ c:\dev\workout_tabs\
     │   └── models.ts               # Interfaces de TabRecord, Workout, Preferences, Backup
     ├── storage/
     │   ├── db.ts                   # Wrapper tipado do IndexedDB (stores: tabs, workouts, assets)
-    │   ├── hash.ts                 # SHA-256 via Web Crypto API (crypto.subtle)
+    │   ├── hash.ts                 # SHA-256 (Web Crypto + fallback puro FIPS 180-4) e generateId()
     │   ├── tabRepository.ts        # CRUD de tabs, deduplicação e política de retenção
     │   ├── workoutRepository.ts    # CRUD de workouts + atualização de progresso
     │   ├── soundfontStore.ts       # Salvar/carregar/remover SoundFont customizado (.sf2/.sf3)
-    │   ├── preferences.ts          # localStorage (zoom, tema, opções do braço)
+    │   ├── preferences.ts          # localStorage (zoom 150%, masterVolume 200%, tema, braço)
     │   └── backup.ts               # Exportação e importação JSON (workouts + tabs base64)
     ├── samples/
     │   └── builtInTabs.ts          # 2 exercícios livres em AlphaTex (< 2 KB)
@@ -78,7 +83,8 @@ c:\dev\workout_tabs\
     │   └── workoutEngine.ts        # Máquina de estados (degraus, repetições, count-in, parada)
     ├── utils/
     │   ├── wakeLock.ts             # Gerenciador Screen Wake Lock API
-    │   ├── keyboardShortcuts.ts    # Atalhos de teclado (Desktop)
+    │   ├── keyboardShortcuts.ts    # Atalhos de teclado (Desktop, incl. Home -> Rewind)
+    │   ├── tooltips.ts             # Tooltips flutuantes globais (desktop hover)
     │   └── formatters.ts           # Formatação de BPM, tempo, datas relativas (PT-BR)
     ├── ui/
     │   ├── homeView.ts             # Tela inicial: abas Recentes / Workouts, busca, upload/D&D
@@ -99,11 +105,15 @@ c:\dev\workout_tabs\
   - Produção: `@coderline/alphatab`
   - Desenvolvimento: `vite`, `typescript`, `@coderline/alphatab-vite`, `vite-plugin-pwa`, `vitest`
 - **Plugin `@coderline/alphatab-vite`:** copia automaticamente fontes musicais (`Bravura`), `sonivox.sf2` e empacota Web Worker + AudioWorklet sem dependência de CDN.
-- **Precache no `vite-plugin-pwa` (Workbox):**
-  - Configurar `workbox.maximumFileSizeToCacheInBytes: 8 * 1024 * 1024` (o padrão de 2 MiB é pequeno demais para `sonivox.sf2` + bundle do alphaTab).
-  - Incluir `globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,ttf,otf,sf2}']`.
-  - Registrar `file_handlers` no Web App Manifest para extensões `.gp`, `.gp3`, `.gp4`, `.gp5`, `.gpx`, `.gtp`, `.xml`, `.musicxml`, `.mxl`, `.cap`, `.tex` e consumir `window.launchQueue` em `src/main.ts`.
-- **SoundFont customizado:** Ao carregar a aplicação, verificar se há um `ArrayBuffer` salvo em `soundfontStore`. Se houver, carregá-lo via `api.loadSoundFont(uint8Array)` (ou Object URL); caso contrário, usar `${import.meta.env.BASE_URL}soundfont/sonivox.sf2`.
+- **Precache no `vite-plugin-pwa` (Workbox) e Deploy:**
+  - `base: './'`, `start_url: './'` e `scope: './'` no `vite.config.ts` para funcionar diretamente no GitHub Pages (`.github/workflows/deploy.yml`).
+  - Configurar `workbox.maximumFileSizeToCacheInBytes: 10 * 1024 * 1024` (evita rejeição de arquivos grandes).
+  - Incluir `globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,woff,sf2,wasm}']` e `globIgnores: ['**/soundfont/default.sf3', '**/soundfont/sonivox.sf3', '**/font/Bravura.svg', '**/*.txt', '**/*.md']` para manter o precache enxuto (~3,9 MB, 19 entradas).
+  - Registrar `file_handlers` no Web App Manifest para extensões `.gp`, `.gp3`, `.gp4`, `.gp5`, `.gpx`, `.gtp`, `.xml`, `.musicxml`, `.mxl`, `.cap`, `.tex` e consumir `window.launchQueue` em `src/app/appController.ts`.
+- **Entrada via Google Drive / Mobile (`src/app/appController.ts`):**
+  - `<input type="file">` com `accept` incluindo `application/octet-stream` (sem `*/*`, que faz o Android pedir permissão de câmera/microfone).
+  - Função `readFileAsArrayBuffer()` com fallback para `FileReader` quando `file.arrayBuffer()` falhar em *ContentProviders* externos.
+- **SoundFont customizado:** Ao carregar a aplicação, verificar se há um `ArrayBuffer` salvo em `soundfontStore`. Se houver, carregá-lo via `api.loadSoundFont(uint8Array, false)`; caso contrário, usar `${import.meta.env.BASE_URL}soundfont/sonivox.sf2`.
 
 ### 3.2 Modelo de Dados (IndexedDB — Banco `workout-tabs-db`, v1)
 1. **Store `tabs`** (`keyPath: 'id'` — hash SHA-256 hex do conteúdo binário):
@@ -117,7 +127,7 @@ c:\dev\workout_tabs\
    - `lastOpenedAt: number`, `createdAt: number`
    - `isBuiltIn?: boolean`
 2. **Store `workouts`** (`keyPath: 'id'`, índice `byTabId` em `tabId`):
-   - `id: string` (`crypto.randomUUID()`)
+   - `id: string` (`generateId()`)
    - `tabId: string`
    - `name: string`
    - `trackIndex: number`
@@ -131,14 +141,17 @@ c:\dev\workout_tabs\
    - `createdAt: number`, `updatedAt: number`
 3. **Store `assets`** (`keyPath: 'key'`):
    - `{ key: 'customSoundFont', fileName: string, data: ArrayBuffer, updatedAt: number }`
-4. **Política de retenção:**
+
+- **`localStorage` (`workout-tabs:prefs:v1`):** `theme` (`'dark'`), `zoom` (padrão **`1.5`**, faixa `0.5–2.0`), `masterVolume` (padrão **`2.0`**, faixa `0–3.0`), `fretboardVisible`, `fretboardLabelMode`, `fretboardLeftHanded`.
+- **Fallback para HTTP na rede local (`src/storage/hash.ts`):** quando `crypto.subtle` não está disponível (contexto não-seguro) ou lança exceção, `sha256Hex()` usa implementação pura em TypeScript (FIPS 180-4); `generateId()` faz fallback para `crypto.getRandomValues` / UUID v4 quando `crypto.randomUUID` não existe.
+- **Política de retenção:**
    - Ao remover uma tablatura de **Recentes**: consultar workouts com `tabId`. Se houver workouts, apenas marca `inRecents = false` (o binário permanece disponível offline para os workouts); se não houver workouts, exclui o registro completamente.
    - Ao excluir um **Workout**: se não restarem workouts para aquele `tabId` e `inRecents === false`, remove o binário órfão.
 
 ### 3.3 Motor do Braço da Guitarra / Baixo (`src/fretboard/`)
 - **Compatibilidade com o modelo do alphaTab:**
   - Detectar se a trilha é um instrumento com trastes via `stave = track.staves[0]` (`!stave.isPercussion && stave.stringTuning.tunings.length > 0`). Caso contrário, ocultar o painel do braço automaticamente.
-  - Verificar exatamente a convenção de índice de `note.string` no `@coderline/alphatab` instalado (normalmente 1-indexed a partir da corda grave, mapeando `visualRow = tuning.length - note.string` para exibir a 1ª corda aguda no topo, igual à tablatura e à imagem de referência).
+  - Convenção verificada no `@coderline/alphatab` 1.10+: `note.string` é 1-indexed a partir da corda grave (`1` = bordão), enquanto `staff.tuning[0]` é a corda mais aguda (linha superior da tablatura). O mapeamento `visualRow = stringCount - note.string` alinha perfeitamente corda, tablatura e `tuning[visualRow]`.
   - Calcular o nome da nota (`C`, `C#`, `D`, ..., `B`) usando `note.realValue` (que já contabiliza afinação da corda, casa e capo/transposição) ou `tuning[visualRow] + note.fret + capo + transpose`.
 - **Performance em mobile (zero redraw por beat):**
   - **Camada estática (reconstruída só quando troca de trilha, nº de cordas, nº máximo de casas ou modo canhoto):** fundo chumbo, pestana (nut), trastes metálicos, marcações (casas 3, 5, 7, 9, dupla 12, 15, 17, 19, 21, dupla 24) e linhas das cordas (espessura gradual de aguda para grave).
@@ -179,15 +192,22 @@ stateDiagram-v2
     - *Avançar degrau:* soma `stepPercent` (máximo `targetSpeed`), zera repetição e aplica count-in.
     - *Reiniciar:* volta para `startSpeed`, repetição `1/N`.
 
-### 3.5 Seleção Híbrida de Compassos (A–B) e Zoom
+### 3.5 Seleção Híbrida de Compassos (A–B), Zoom, Rolagem, Áudio e UI
 - **Desktop:** habilitar seleção de range nativa do alphaTab (`enableUserInteraction: true`) e escutar `playbackRangeChanged` para sincronizar automaticamente os inputs `startBar` / `endBar`.
 - **Mobile / Tablet:** no painel de Loop/Workout, oferecer botões **"Definir A"** e **"Definir B"** que capturam o compasso atual do cursor (`currentBar`), evitando conflito com o gesto de arrastar para rolar horizontalmente.
-- **Todos os dispositivos:** controles numéricos `-` / `+` e input para `startBar` e `endBar`, com validação (`1 <= startBar <= endBar <= barCount`).
-- **Zoom:** `api.settings.display.scale` variando de `0.5` a `2.0` (passos de `0.1`), botões `-` / `100%` / `+` na barra principal e persistência automática em `localStorage`.
+- **Steppers A–B simétricos (todos os dispositivos):** `.field-group .stepper` ocupa `100%` da coluna (`flex: 1` no `<input>`, botões `−`/`+` fixos de `42px` nas pontas e spinners nativos ocultados), com validação (`1 <= startBar <= endBar <= barCount`).
+- **Zoom:** `api.settings.display.scale` variando de `0.5` a `2.0` (passos de `0.1`), **padrão e reset em `150%` (`1.5`)** na barra principal, persistido em `localStorage`.
+- **Recuo horizontal de leitura:** em `LayoutMode.Horizontal`, usar `ScrollMode.Continuous` com `scrollOffsetX` negativo dinâmico (`-clamp(80, 280 * zoom, 30% da viewport)`), mantendo o compasso anterior à esquerda, o compasso atual logo em seguida e os próximos à direita. Recalcular em `resize` e ao mudar o zoom.
+- **Troca limpa entre tablaturas:** `core.enableLazyLoading = false`, zerar `scrollLeft`/`scrollTop` antes de carregar, usar `api.load(bytes, [0])` / `api.tex(tex, [0])` (sem `renderTracks` redundante em `scoreLoaded`) e aguardar `postRenderFinished` antes de ocultar o overlay de carregamento.
+- **Volume geral (Boost):** `api.masterVolume` configurado com padrão **`2.0` (200%)** e slider de `0%` a `300%` no topo do Mixer, compensando o baixo ganho do `sonivox.sf2`.
+- **Rewind (`⏮`):** botão imediatamente à esquerda do Play/Pause (e atalho `Home`), voltando ao compasso `1`, início do loop `A–B` ou repetindo o degrau atual no Workout.
+- **Menu lateral fixo e Ergonomia:** `.drawer-panel` com largura fixa (`min(100vw, 400px)`), `scrollbar-gutter: stable`, casca externa criada uma única vez (animação apenas em `.is-opening` na abertura, `scrollTop` preservado em atualizações), fonte base `16.5px` e tooltips flutuantes globais em PT-BR (`src/utils/tooltips.ts`, ativos somente em `hover: hover` + `pointer: fine`).
 
 ---
 
-## 4. Fases de Implementação
+## 4. Fases de Implementação (Concluídas)
+
+Todas as fases 1–7 e os ajustes pós-uso (layout dos steppers A–B, recarga limpa da segunda tablatura, `scrollOffsetX` horizontal, licença GPLv3, deploy GitHub Pages, fallback SHA-256/UUID para HTTP em LAN, abertura via Google Drive sem `*/*`, boost de `masterVolume`, drawer de largura fixa, tipografia `16.5px`, zoom padrão `150%`, botão Rewind e tooltips globais) estão implementados.
 
 ### Fase 1 — Setup, Build, PWA e Design System Base
 - Inicializar `package.json`, `tsconfig.json`, `vite.config.ts` (com `@coderline/alphatab-vite` e `vite-plugin-pwa`).
@@ -235,8 +255,10 @@ stateDiagram-v2
    - Validar deduplicação de posições no compasso e extração das notas ativas do beat.
 2. **`src/workouts/workoutEngine.test.ts`:**
    - Simular um player mockado para verificar: progressão de degraus (`50% → 55% → ... → 100%`), contagem exata de repetições (`1/3, 2/3, 3/3`), disparo obrigatório de count-in a cada mudança de velocidade, parada automática após concluir a última repetição em `targetSpeed`, e ações de *Repetir / Voltar / Avançar / Reiniciar degrau*.
-3. **`src/storage/backup.test.ts` e `hash.test.ts`:**
-   - Validar determinismo do SHA-256 e round-trip completo de exportação/importação de backup JSON.
+3. **`src/storage/storage.test.ts` (com `fake-indexeddb`):**
+   - Validar determinismo do SHA-256 e equivalência exata do fallback puro (`sha256HexFallback`) + formato UUID v4 (`generateId`), deduplicação, política de retenção, limpeza de órfãos e round-trip completo de exportação/importação de backup JSON.
+4. **`src/samples/builtInTabs.test.ts`:**
+   - Validar que ambos os exemplos em AlphaTex (`< 2 KB` no total) são parseados sem erros pelo `AlphaTexImporter` real do `@coderline/alphatab`.
 
 ### Verificação Manual e de Integração (Navegador / DevTools)
 1. **Build & PWA Offline:** Executar `npm run build` + `npm run preview`, abrir no navegador, verificar no DevTools que o Service Worker instalou e pré-cacheou app shell + fontes Bravura + `sonivox.sf2`, ativar modo **Offline** no DevTools e recarregar a página confirmando abertura e reprodução de áudio de uma tablatura de exemplo.

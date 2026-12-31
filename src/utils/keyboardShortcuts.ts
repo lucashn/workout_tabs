@@ -1,6 +1,7 @@
 export interface ShortcutHandlers {
   isActive: () => boolean;
   onPlayPause: () => void;
+  onRewind: () => void;
   onPrevBar: () => void;
   onNextBar: () => void;
   onSpeedUp: () => void;
@@ -30,6 +31,10 @@ export function attachKeyboardShortcuts(handlers: ShortcutHandlers): () => void 
       case 'Space':
         event.preventDefault();
         handlers.onPlayPause();
+        break;
+      case 'Home':
+        event.preventDefault();
+        handlers.onRewind();
         break;
       case 'ArrowLeft':
         event.preventDefault();

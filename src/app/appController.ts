@@ -29,7 +29,7 @@ import {
   getCustomSoundFont,
   saveCustomSoundFont,
 } from '../storage/soundfontStore';
-import { loadPreferences, savePreferences } from '../storage/preferences';
+import { DEFAULT_PREFERENCES, loadPreferences, savePreferences } from '../storage/preferences';
 import { exportBackup, importBackup } from '../storage/backup';
 import { AlphaTabController } from '../player/alphaTabController';
 import {
@@ -177,10 +177,11 @@ export class AppController {
       onBackHome: () => this.showHome(),
       onSelectTrack: (idx) => this.handleTrackSelected(idx),
       onZoomChange: (delta) => this.setZoom(this.preferences.zoom + delta),
-      onZoomReset: () => this.setZoom(1.0),
+      onZoomReset: () => this.setZoom(DEFAULT_PREFERENCES.zoom),
       onToggleFretboard: () => this.setFretboardVisible(!this.preferences.fretboardVisible),
       onOpenOptions: () => this.optionsDrawer.open(this.buildOptionsState()),
       onPlayPause: () => this.handlePlayPause(),
+      onRewind: () => this.handleRewind(),
       onStop: () => this.player.stop(),
       onPrevBar: () => this.navigateBar(-1),
       onNextBar: () => this.navigateBar(1),
@@ -408,6 +409,7 @@ export class AppController {
     this.detachShortcuts = attachKeyboardShortcuts({
       isActive: () => this.activeView === 'player' && !this.optionsDrawer.getIsOpen(),
       onPlayPause: () => this.handlePlayPause(),
+      onRewind: () => this.handleRewind(),
       onPrevBar: () => this.navigateBar(-1),
       onNextBar: () => this.navigateBar(1),
       onSpeedUp: () => this.adjustSpeed(5),
@@ -640,6 +642,24 @@ export class AppController {
       return;
     }
     this.player.playPause();
+  }
+
+  private handleRewind(): void {
+    if (this.workoutEngine.getState().status !== 'idle') {
+      this.workoutEngine.repeatStep();
+      return;
+    }
+    const targetBar = this.selectedRange ? this.selectedRange.startBar : 1;
+    const total = Math.max(1, this.player.getBarCount());
+    this.currentBar = targetBar;
+    this.currentBarIndex = targetBar - 1;
+    this.player.seekToBar(targetBar);
+    if (targetBar === 1) {
+      this.playerView.scrollViewport.scrollLeft = 0;
+    }
+    this.playerView.setBarPosition(targetBar, total);
+    this.refreshFretboardBar(this.currentBarIndex);
+    this.playerView.fretboard.setActiveKeys(new Set());
   }
 
   private navigateBar(delta: number): void {

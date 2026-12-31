@@ -4,7 +4,7 @@ const STORAGE_KEY = 'workout-tabs:prefs:v1';
 
 export const DEFAULT_PREFERENCES: DevicePreferences = {
   theme: 'dark',
-  zoom: 1.0,
+  zoom: 1.5,
   masterVolume: 2.0,
   fretboardVisible: true,
   fretboardLabelMode: 'note',
@@ -12,7 +12,7 @@ export const DEFAULT_PREFERENCES: DevicePreferences = {
 };
 
 export function clampZoom(zoom: number): number {
-  if (!Number.isFinite(zoom)) return 1.0;
+  if (!Number.isFinite(zoom)) return DEFAULT_PREFERENCES.zoom;
   const clamped = Math.min(2.0, Math.max(0.5, zoom));
   return Math.round(clamped * 10) / 10;
 }

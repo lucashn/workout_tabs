@@ -97,7 +97,7 @@ export class HomeView {
           <button type="button" class="btn-icon" data-action="toggle-theme" title="Alternar tema (${this.data.theme === 'dark' ? 'Claro' : 'Escuro'})" aria-label="Alternar tema">
             ${this.data.theme === 'dark' ? '☀' : '☾'}
           </button>
-          <button type="button" class="btn btn-primary" data-action="open-file">
+          <button type="button" class="btn btn-primary" data-action="open-file" title="Abrir arquivo de tablatura do dispositivo">
             <span aria-hidden="true">＋</span>
             <span>Abrir Tablatura</span>
           </button>
@@ -113,6 +113,7 @@ export class HomeView {
               aria-selected="${this.activeSection === 'recents'}"
               class="home-tab-btn${this.activeSection === 'recents' ? ' is-active' : ''}"
               data-section="recents"
+              title="Ver tablaturas abertas recentemente"
             >
               Recentes
               <span class="home-tab-count">${this.data.recents.length}</span>
@@ -123,6 +124,7 @@ export class HomeView {
               aria-selected="${this.activeSection === 'workouts'}"
               class="home-tab-btn${this.activeSection === 'workouts' ? ' is-active' : ''}"
               data-section="workouts"
+              title="Ver workouts salvos"
             >
               Workouts
               <span class="home-tab-count">${this.data.workouts.length}</span>
@@ -169,7 +171,7 @@ export class HomeView {
                   </div>
                   <div class="card-footer">
                     <span class="card-time">${sample.tracks.map((t) => escapeHtml(t.name)).join(' · ')}</span>
-                    <button type="button" class="btn btn-secondary btn-sm" data-open-sample="${idx}">
+                    <button type="button" class="btn btn-secondary btn-sm" data-open-sample="${idx}" title="Abrir exercício de exemplo offline">
                       Abrir
                     </button>
                   </div>
@@ -203,7 +205,7 @@ export class HomeView {
           </p>
           ${
             !query
-              ? `<button type="button" class="btn btn-primary" data-action="open-file">Abrir Tablatura</button>`
+              ? `<button type="button" class="btn btn-primary" data-action="open-file" title="Abrir arquivo de tablatura do dispositivo">Abrir Tablatura</button>`
               : ''
           }
         </div>
@@ -243,7 +245,7 @@ export class HomeView {
                 </div>
                 <div class="card-footer">
                   <span class="card-time">Aberto: ${formatRelativeDate(tab.lastOpenedAt)}</span>
-                  <button type="button" class="btn btn-primary btn-sm" data-open-tab="${escapeHtml(tab.id)}">
+                  <button type="button" class="btn btn-primary btn-sm" data-open-tab="${escapeHtml(tab.id)}" title="Abrir esta tablatura no player">
                     Abrir
                   </button>
                 </div>
@@ -305,7 +307,7 @@ export class HomeView {
                 </div>
                 <div class="card-footer">
                   <span class="card-time">Último treino: ${formatRelativeDate(w.lastPracticedAt)}</span>
-                  <button type="button" class="btn btn-primary btn-sm" data-start-workout="${escapeHtml(w.id)}">
+                  <button type="button" class="btn btn-primary btn-sm" data-start-workout="${escapeHtml(w.id)}" title="Abrir a música e iniciar este workout">
                     ▶ Treinar
                   </button>
                 </div>

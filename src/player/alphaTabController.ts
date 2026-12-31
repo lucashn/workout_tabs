@@ -37,7 +37,7 @@ export class AlphaTabController {
   private currentScore: alphaTab.model.Score | null = null;
   private selectedTrackIndex = 0;
   private currentTheme: ThemeMode = 'dark';
-  private currentZoom = 1.0;
+  private currentZoom = 1.5;
   private notationProfile: NotationProfile = 'tab';
   private layoutMode: PlayerLayoutMode = 'horizontal';
   private chordDiagrams = false;

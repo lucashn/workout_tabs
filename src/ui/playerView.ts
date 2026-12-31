@@ -11,6 +11,7 @@ export interface PlayerViewCallbacks {
   onToggleFretboard: () => void;
   onOpenOptions: () => void;
   onPlayPause: () => void;
+  onRewind: () => void;
   onStop: () => void;
   onPrevBar: () => void;
   onNextBar: () => void;
@@ -67,11 +68,11 @@ export class PlayerView {
         </div>
 
         <div class="player-topbar-center">
-          <select class="select track-select" data-role="track-select" aria-label="Selecionar instrumento"></select>
+          <select class="select track-select" data-role="track-select" title="Selecionar instrumento exibido na tablatura" aria-label="Selecionar instrumento"></select>
           <div class="zoom-control" role="group" aria-label="Zoom da tablatura">
-            <button type="button" data-action="zoom-out" title="Diminuir zoom" aria-label="Diminuir zoom">−</button>
-            <button type="button" class="zoom-value" data-action="zoom-reset" title="Resetar zoom para 100%">100%</button>
-            <button type="button" data-action="zoom-in" title="Aumentar zoom" aria-label="Aumentar zoom">+</button>
+            <button type="button" data-action="zoom-out" title="Diminuir zoom (−10%)" aria-label="Diminuir zoom">−</button>
+            <button type="button" class="zoom-value" data-action="zoom-reset" title="Resetar zoom para 150%">150%</button>
+            <button type="button" data-action="zoom-in" title="Aumentar zoom (+10%)" aria-label="Aumentar zoom">+</button>
           </div>
         </div>
 
@@ -97,8 +98,9 @@ export class PlayerView {
 
       <footer class="transport-bar">
         <div class="transport-group">
+          <button type="button" class="btn-icon" data-action="rewind" title="Voltar ao início (Home)" aria-label="Voltar ao início">⏮</button>
           <button type="button" class="transport-play" data-action="play-pause" title="Reproduzir / Pausar (Espaço)" aria-label="Reproduzir ou pausar">▶</button>
-          <button type="button" class="btn-icon" data-action="stop" title="Parar" aria-label="Parar">■</button>
+          <button type="button" class="btn-icon" data-action="stop" title="Parar reprodução" aria-label="Parar">■</button>
         </div>
 
         <div class="transport-group">
@@ -109,16 +111,16 @@ export class PlayerView {
           </div>
 
           <div class="speed-control">
-            <button type="button" data-action="speed-down" title="Reduzir velocidade (-)" aria-label="Reduzir velocidade">−</button>
+            <button type="button" data-action="speed-down" title="Reduzir velocidade (−5%)" aria-label="Reduzir velocidade">−</button>
             <button type="button" class="speed-value" data-action="speed-reset" title="Resetar velocidade para 100%">100%</button>
-            <button type="button" data-action="speed-up" title="Aumentar velocidade (+)" aria-label="Aumentar velocidade">+</button>
+            <button type="button" data-action="speed-up" title="Aumentar velocidade (+5%)" aria-label="Aumentar velocidade">+</button>
           </div>
         </div>
 
         <div class="transport-group">
           <button type="button" class="btn-icon" data-action="toggle-loop" title="Ativar/desativar loop (L)" aria-label="Alternar loop">↻</button>
           <button type="button" class="btn-icon" data-action="toggle-metronome" title="Metrônomo (M)" aria-label="Alternar metrônomo">⏱</button>
-          <button type="button" class="btn btn-secondary btn-sm" data-action="open-workout">
+          <button type="button" class="btn btn-secondary btn-sm" data-action="open-workout" title="Configurar loop A–B e workouts progressivos">
             <span aria-hidden="true">⚡</span>
             <span class="btn-label-desktop">Loop / Workout</span>
           </button>
@@ -197,7 +199,12 @@ export class PlayerView {
 
   setPlaying(playing: boolean): void {
     this.playBtn.textContent = playing ? '❚❚' : '▶';
+    const label = playing ? 'Pausar (Espaço)' : 'Reproduzir (Espaço)';
     this.playBtn.setAttribute('aria-label', playing ? 'Pausar' : 'Reproduzir');
+    this.playBtn.setAttribute('title', label);
+    if (this.playBtn.hasAttribute('data-tooltip')) {
+      this.playBtn.setAttribute('data-tooltip', label);
+    }
   }
 
   setBarPosition(currentBar: number, totalBars: number): void {
@@ -305,6 +312,9 @@ export class PlayerView {
     });
     this.element.querySelector('[data-action="open-options"]')?.addEventListener('click', () => {
       this.callbacks.onOpenOptions();
+    });
+    this.element.querySelector('[data-action="rewind"]')?.addEventListener('click', () => {
+      this.callbacks.onRewind();
     });
     this.playBtn.addEventListener('click', () => {
       this.callbacks.onPlayPause();

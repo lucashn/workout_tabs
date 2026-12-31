@@ -40,7 +40,7 @@
 .fret-note text {
   fill: #f8fafc;
   font-family: var(--font-sans);
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 700;
   text-anchor: middle;
   dominant-baseline: central;
@@ -64,9 +64,9 @@
 }
 
 .fret-number {
-  fill: rgba(226, 232, 240, 0.52);
+  fill: rgba(226, 232, 240, 0.58);
   font-family: var(--font-mono);
-  font-size: 8.5px;
+  font-size: 9px;
   font-weight: 600;
   text-anchor: middle;
 }
@@ -75,7 +75,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 2px 6px 4px;
-  font-size: 0.72rem;
-  color: rgba(226, 232, 240, 0.72);
+  padding: 3px 6px 5px;
+  font-size: 0.8rem;
+  color: rgba(226, 232, 240, 0.78);
 }

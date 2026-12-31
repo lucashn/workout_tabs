@@ -137,25 +137,25 @@ export class LoopWorkoutPanel {
       <div class="modal-panel" role="dialog" aria-modal="true" aria-label="Loop e Workout">
         <div class="panel-header">
           <h2>Loop &amp; Workout — ${escapeHtml(s.trackName || 'Trilha')}</h2>
-          <button type="button" class="btn-icon" data-action="close" aria-label="Fechar">✕</button>
+          <button type="button" class="btn-icon" data-action="close" title="Fechar painel" aria-label="Fechar">✕</button>
         </div>
 
         <div class="panel-body">
           <section class="drawer-section">
             <h3>Intervalo de Compassos (A–B)</h3>
             <div class="quick-ab-row">
-              <button type="button" class="btn btn-secondary btn-sm" data-action="set-a">
+              <button type="button" class="btn btn-secondary btn-sm" data-action="set-a" title="Definir o compasso atual como início do intervalo (A)">
                 Definir A (Comp. ${s.currentBar})
               </button>
-              <button type="button" class="btn btn-secondary btn-sm" data-action="set-b">
+              <button type="button" class="btn btn-secondary btn-sm" data-action="set-b" title="Definir o compasso atual como fim do intervalo (B)">
                 Definir B (Comp. ${s.currentBar})
               </button>
-              <button type="button" class="btn btn-secondary btn-sm" data-action="apply-loop">
+              <button type="button" class="btn btn-secondary btn-sm" data-action="apply-loop" title="Ativar loop simples entre os compassos A e B">
                 Aplicar loop simples
               </button>
               ${
                 s.selectedRange
-                  ? `<button type="button" class="btn btn-ghost btn-sm" data-action="clear-loop">Limpar loop</button>`
+                  ? `<button type="button" class="btn btn-ghost btn-sm" data-action="clear-loop" title="Remover o loop ativo">Limpar loop</button>`
                   : ''
               }
             </div>
@@ -163,17 +163,17 @@ export class LoopWorkoutPanel {
               <div class="field-group">
                 <label for="lw-start-bar">Compasso inicial (A)</label>
                 <div class="stepper">
-                  <button type="button" data-step="startBar" data-delta="-1" aria-label="Diminuir compasso inicial">−</button>
+                  <button type="button" data-step="startBar" data-delta="-1" title="Diminuir compasso inicial" aria-label="Diminuir compasso inicial">−</button>
                   <input id="lw-start-bar" type="number" min="1" max="${s.barCount}" value="${d.startBar}" data-field="startBar" />
-                  <button type="button" data-step="startBar" data-delta="1" aria-label="Aumentar compasso inicial">+</button>
+                  <button type="button" data-step="startBar" data-delta="1" title="Aumentar compasso inicial" aria-label="Aumentar compasso inicial">+</button>
                 </div>
               </div>
               <div class="field-group">
                 <label for="lw-end-bar">Compasso final (B)</label>
                 <div class="stepper">
-                  <button type="button" data-step="endBar" data-delta="-1" aria-label="Diminuir compasso final">−</button>
+                  <button type="button" data-step="endBar" data-delta="-1" title="Diminuir compasso final" aria-label="Diminuir compasso final">−</button>
                   <input id="lw-end-bar" type="number" min="1" max="${s.barCount}" value="${d.endBar}" data-field="endBar" />
-                  <button type="button" data-step="endBar" data-delta="1" aria-label="Aumentar compasso final">+</button>
+                  <button type="button" data-step="endBar" data-delta="1" title="Aumentar compasso final" aria-label="Aumentar compasso final">+</button>
                 </div>
               </div>
             </div>
@@ -206,25 +206,25 @@ export class LoopWorkoutPanel {
             </div>
             <div class="setting-row">
               <span class="setting-label">Ativar metrônomo no treino</span>
-              <button type="button" class="toggle${d.metronomeEnabled ? ' is-on' : ''}" data-toggle="metronome" aria-pressed="${d.metronomeEnabled}" aria-label="Ativar metrônomo"></button>
+              <button type="button" class="toggle${d.metronomeEnabled ? ' is-on' : ''}" data-toggle="metronome" title="Ligar ou desligar o metrônomo durante este workout" aria-pressed="${d.metronomeEnabled}" aria-label="Ativar metrônomo"></button>
             </div>
             <div class="setting-row">
               <span class="setting-label">
                 Mutar trilha selecionada
                 <span class="setting-hint">Tocar com o resto da banda como backing track</span>
               </span>
-              <button type="button" class="toggle${d.muteSelectedTrack ? ' is-on' : ''}" data-toggle="muteTrack" aria-pressed="${d.muteSelectedTrack}" aria-label="Mutar trilha"></button>
+              <button type="button" class="toggle${d.muteSelectedTrack ? ' is-on' : ''}" data-toggle="muteTrack" title="Mutar a trilha atual para praticar com o resto da banda" aria-pressed="${d.muteSelectedTrack}" aria-label="Mutar trilha"></button>
             </div>
             <div class="panel-actions">
               ${
                 d.editingId
-                  ? `<button type="button" class="btn btn-ghost btn-sm" data-action="cancel-edit">Cancelar edição</button>`
+                  ? `<button type="button" class="btn btn-ghost btn-sm" data-action="cancel-edit" title="Cancelar edição deste workout">Cancelar edição</button>`
                   : ''
               }
-              <button type="button" class="btn btn-secondary" data-action="save-workout">
+              <button type="button" class="btn btn-secondary" data-action="save-workout" title="Salvar configurações deste workout">
                 ${d.editingId ? 'Atualizar Workout' : 'Salvar Workout'}
               </button>
-              <button type="button" class="btn btn-primary" data-action="start-workout">
+              <button type="button" class="btn btn-primary" data-action="start-workout" title="Iniciar o workout imediatamente">
                 ▶ Iniciar Workout
               </button>
             </div>
@@ -249,9 +249,9 @@ export class LoopWorkoutPanel {
                             </span>
                           </div>
                           <div style="display:flex; gap:6px;">
-                            <button type="button" class="btn btn-primary btn-sm" data-run-saved="${escapeHtml(w.id)}">▶</button>
-                            <button type="button" class="btn btn-secondary btn-sm" data-edit-saved="${escapeHtml(w.id)}">Editar</button>
-                            <button type="button" class="btn btn-danger btn-sm" data-del-saved="${escapeHtml(w.id)}" aria-label="Excluir ${escapeHtml(w.name)}">🗑</button>
+                            <button type="button" class="btn btn-primary btn-sm" data-run-saved="${escapeHtml(w.id)}" title="Iniciar este workout">▶</button>
+                            <button type="button" class="btn btn-secondary btn-sm" data-edit-saved="${escapeHtml(w.id)}" title="Editar este workout">Editar</button>
+                            <button type="button" class="btn btn-danger btn-sm" data-del-saved="${escapeHtml(w.id)}" title="Excluir este workout" aria-label="Excluir ${escapeHtml(w.name)}">🗑</button>
                           </div>
                         </div>
                       `

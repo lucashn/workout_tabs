@@ -25,14 +25,21 @@
 }
 
 .drawer-panel {
-  width: min(100vw, 390px);
+  width: min(100vw, 400px);
+  min-width: min(100vw, 400px);
+  max-width: min(100vw, 400px);
+  flex: 0 0 auto;
   height: 100%;
   background: var(--surface-1);
   border-left: 1px solid var(--border);
   box-shadow: var(--shadow-lg);
   display: flex;
   flex-direction: column;
-  animation: slideInRight 0.2s ease-out;
+  overflow: hidden;
+}
+
+.drawer-panel.is-opening {
+  animation: slideInRight 0.18s ease-out;
 }
 
 @keyframes slideInRight {
@@ -82,13 +89,14 @@
 
 .panel-header h2 {
   margin: 0;
-  font-size: 1.05rem;
+  font-size: 1.12rem;
   font-weight: 700;
 }
 
 .panel-body {
   padding: 16px 18px;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -110,7 +118,7 @@
 
 .drawer-section h3 {
   margin: 0;
-  font-size: 0.78rem;
+  font-size: 0.84rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -129,9 +137,9 @@
 }
 
 .segmented button {
-  min-height: 34px;
+  min-height: 36px;
   border-radius: 6px;
-  font-size: 0.82rem;
+  font-size: 0.88rem;
   font-weight: 600;
   color: var(--text-secondary);
   padding: 0 8px;
@@ -147,17 +155,17 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 36px;
+  min-height: 38px;
 }
 
 .setting-label {
-  font-size: 0.88rem;
+  font-size: 0.94rem;
   color: var(--text-primary);
 }
 
 .setting-hint {
   display: block;
-  font-size: 0.75rem;
+  font-size: 0.82rem;
   color: var(--text-muted);
 }
 
@@ -286,7 +294,7 @@
 }
 
 .mixer-track-name {
-  font-size: 0.84rem;
+  font-size: 0.9rem;
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
@@ -299,10 +307,10 @@
 }
 
 .mixer-ms-btn {
-  min-width: 28px;
-  min-height: 26px;
+  min-width: 30px;
+  min-height: 28px;
   border-radius: 5px;
-  font-size: 0.74rem;
+  font-size: 0.8rem;
   font-weight: 700;
   border: 1px solid var(--border-strong);
   color: var(--text-secondary);
@@ -340,7 +348,7 @@
 }
 
 .field-group label {
-  font-size: 0.8rem;
+  font-size: 0.86rem;
   font-weight: 600;
   color: var(--text-secondary);
 }
@@ -382,11 +390,11 @@
 
 .saved-workout-info strong {
   display: block;
-  font-size: 0.9rem;
+  font-size: 0.96rem;
 }
 
 .saved-workout-info span {
-  font-size: 0.78rem;
+  font-size: 0.84rem;
   color: var(--text-secondary);
 }
 
@@ -406,7 +414,7 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  font-size: 0.82rem;
+  font-size: 0.88rem;
 }
 
 @media (max-width: 520px) {

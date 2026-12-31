@@ -7,10 +7,13 @@ import './styles/drawer.css';
 
 import { registerSW } from 'virtual:pwa-register';
 import { AppController } from './app/appController';
+import { initGlobalTooltips } from './utils/tooltips';
 
 registerSW({
   immediate: true,
 });
+
+initGlobalTooltips();
 
 const root = document.getElementById('app');
 if (!root) {
