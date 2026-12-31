@@ -30,7 +30,7 @@ export interface WorkoutRuntimeState {
 
 export interface WorkoutEngineCallbacks {
   onStateChange?: (state: WorkoutRuntimeState) => void;
-  onStepCompleted?: (workoutId: string, completedSpeedPercent: number) => void;
+  onPracticed?: (workoutId: string) => void;
   onCompleted?: (workout: WorkoutRecord) => void;
 }
 
@@ -115,6 +115,7 @@ export class WorkoutEngine {
     });
 
     this.beginCurrentStepPlayback(true);
+    this.callbacks.onPracticed?.(workout.id);
   }
 
   pause(): void {
@@ -171,8 +172,7 @@ export class WorkoutEngine {
 
     try {
       const workout = this.state.workout;
-      const completedSpeed = this.state.currentSpeed;
-      this.callbacks.onStepCompleted?.(workout.id, completedSpeed);
+      this.callbacks.onPracticed?.(workout.id);
 
       if (this.stepIndex >= this.steps.length - 1) {
         this.adapter.setLooping(false);

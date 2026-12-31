@@ -28,9 +28,8 @@ export async function listByTabId(tabId: string): Promise<WorkoutRecord[]> {
   return items.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
-export async function updateWorkoutProgress(
+export async function markWorkoutPracticed(
   id: string,
-  completedSpeedPercent: number,
   practicedAt: number = Date.now()
 ): Promise<WorkoutRecord | undefined> {
   const existing = await idbGet<WorkoutRecord>('workouts', id);
@@ -39,7 +38,6 @@ export async function updateWorkoutProgress(
   const updated: WorkoutRecord = {
     ...existing,
     lastPracticedAt: practicedAt,
-    bestSpeedPercent: Math.max(existing.bestSpeedPercent ?? 0, completedSpeedPercent),
     updatedAt: practicedAt,
   };
   await idbPut('workouts', updated);

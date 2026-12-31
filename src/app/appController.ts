@@ -21,15 +21,23 @@ import {
   deleteWorkout,
   listByTabId,
   listWorkouts,
+  markWorkoutPracticed,
   saveWorkout,
-  updateWorkoutProgress,
 } from '../storage/workoutRepository';
 import {
   clearCustomSoundFont,
   getCustomSoundFont,
   saveCustomSoundFont,
 } from '../storage/soundfontStore';
-import { DEFAULT_PREFERENCES, loadPreferences, savePreferences } from '../storage/preferences';
+import { getDefaultPreferences, loadPreferences, savePreferences } from '../storage/preferences';
+import {
+  hasShownLandscapeHint,
+  isLandscapeOrientation,
+  isPhoneDevice,
+  markLandscapeHintShown,
+  tryLockLandscape,
+  unlockOrientation,
+} from '../utils/device';
 import { exportBackup, importBackup } from '../storage/backup';
 import { AlphaTabController } from '../player/alphaTabController';
 import {
@@ -44,6 +52,7 @@ import { HomeView } from '../ui/homeView';
 import { PlayerView } from '../ui/playerView';
 import { OptionsDrawer, type OptionsDrawerState } from '../ui/optionsDrawer';
 import { LoopWorkoutPanel, type WorkoutFormDraft } from '../ui/loopWorkoutPanel';
+import { AboutModal } from '../ui/aboutModal';
 import { showToast } from '../ui/toast';
 
 function isAlphaTexFile(fileName: string): boolean {
@@ -90,6 +99,7 @@ export class AppController {
   private readonly playerView: PlayerView;
   private readonly optionsDrawer: OptionsDrawer;
   private readonly loopWorkoutPanel: LoopWorkoutPanel;
+  private readonly aboutModal: AboutModal;
   private readonly player: AlphaTabController;
   private readonly workoutEngine: WorkoutEngine;
   private readonly wakeLock: WakeLockManager;
@@ -110,6 +120,12 @@ export class AppController {
   private selectedRange: PlaybackBarRange | null = null;
   private dragCounter = 0;
   private detachShortcuts: (() => void) | null = null;
+  private orientationLocked = false;
+  private readonly handleOrientationChange = () => {
+    if (isLandscapeOrientation()) {
+      this.playerView.setLandscapeHintVisible(false);
+    }
+  };
 
   constructor(rootEl: HTMLElement) {
     this.rootEl = rootEl;
@@ -169,6 +185,7 @@ export class AppController {
       onStartWorkout: (w) => void this.openAndStartWorkout(w),
       onDeleteWorkout: (id) => void this.handleDeleteWorkout(id),
       onToggleTheme: () => this.setTheme(this.preferences.theme === 'dark' ? 'light' : 'dark'),
+      onOpenAbout: () => this.aboutModal.open(),
       onExportBackup: () => void this.handleExportBackup(),
       onImportBackup: () => this.backupFileInput.click(),
     });
@@ -177,7 +194,7 @@ export class AppController {
       onBackHome: () => this.showHome(),
       onSelectTrack: (idx) => this.handleTrackSelected(idx),
       onZoomChange: (delta) => this.setZoom(this.preferences.zoom + delta),
-      onZoomReset: () => this.setZoom(DEFAULT_PREFERENCES.zoom),
+      onZoomReset: () => this.setZoom(getDefaultPreferences().zoom),
       onToggleFretboard: () => this.setFretboardVisible(!this.preferences.fretboardVisible),
       onOpenOptions: () => this.optionsDrawer.open(this.buildOptionsState()),
       onPlayPause: () => this.handlePlayPause(),
@@ -280,8 +297,8 @@ export class AppController {
       onStateChange: (state) => {
         this.playerView.setWorkoutState(state, this.player.getBaseTempo());
       },
-      onStepCompleted: (workoutId, speed) => {
-        void updateWorkoutProgress(workoutId, speed).then(() => {
+      onPracticed: (workoutId) => {
+        void markWorkoutPracticed(workoutId).then(() => {
           void this.refreshHomeData();
           void this.refreshLoopModalWorkouts();
         });
@@ -362,8 +379,6 @@ export class AppController {
         this.setTheme(theme);
         this.optionsDrawer.update(this.buildOptionsState());
       },
-      onExportBackup: () => void this.handleExportBackup(),
-      onImportBackup: () => this.backupFileInput.click(),
     });
 
     // Loop / Workout modal
@@ -392,19 +407,25 @@ export class AppController {
       onDeleteSavedWorkout: (workoutId) => void this.handleDeleteWorkout(workoutId),
     });
 
+    this.aboutModal = new AboutModal();
+
     // Mount DOM
     this.rootEl.appendChild(this.homeView.element);
     this.rootEl.appendChild(this.playerView.element);
     this.rootEl.appendChild(this.optionsDrawer.element);
     this.rootEl.appendChild(this.loopWorkoutPanel.element);
+    this.rootEl.appendChild(this.aboutModal.element);
     this.rootEl.appendChild(this.tabFileInput);
     this.rootEl.appendChild(this.sfFileInput);
     this.rootEl.appendChild(this.backupFileInput);
     this.rootEl.appendChild(this.dropOverlayEl);
 
     this.playerView.setZoom(this.preferences.zoom);
+    this.playerView.setDefaultZoomTooltip(getDefaultPreferences().zoom);
     this.syncFretboardOptions();
     this.bindGlobalDragAndDrop();
+    window.addEventListener('resize', this.handleOrientationChange);
+    window.addEventListener('orientationchange', this.handleOrientationChange);
 
     this.detachShortcuts = attachKeyboardShortcuts({
       isActive: () => this.activeView === 'player' && !this.optionsDrawer.getIsOpen(),
@@ -436,6 +457,12 @@ export class AppController {
 
   destroy(): void {
     this.detachShortcuts?.();
+    window.removeEventListener('resize', this.handleOrientationChange);
+    window.removeEventListener('orientationchange', this.handleOrientationChange);
+    if (this.orientationLocked) {
+      unlockOrientation();
+      this.orientationLocked = false;
+    }
     this.wakeLock.destroy();
     this.player.destroy();
   }
@@ -466,6 +493,11 @@ export class AppController {
     this.workoutEngine.exit();
     this.player.stop();
     void this.wakeLock.release();
+    this.playerView.setLandscapeHintVisible(false);
+    if (this.orientationLocked) {
+      unlockOrientation();
+      this.orientationLocked = false;
+    }
     this.activeView = 'home';
     this.playerView.hide();
     this.homeView.element.classList.remove('hidden');
@@ -476,6 +508,23 @@ export class AppController {
     this.activeView = 'player';
     this.homeView.element.classList.add('hidden');
     this.playerView.show();
+    void this.ensurePhoneLandscapeExperience();
+  }
+
+  private async ensurePhoneLandscapeExperience(): Promise<void> {
+    if (!isPhoneDevice()) return;
+
+    const locked = await tryLockLandscape();
+    if (locked) {
+      this.orientationLocked = true;
+      this.playerView.setLandscapeHintVisible(false);
+      return;
+    }
+
+    if (!isLandscapeOrientation() && !hasShownLandscapeHint()) {
+      markLandscapeHintShown();
+      this.playerView.setLandscapeHintVisible(true);
+    }
   }
 
   async openExternalFile(file: File): Promise<void> {
@@ -785,7 +834,6 @@ export class AppController {
       metronomeEnabled: draft.metronomeEnabled,
       muteSelectedTrack: draft.muteSelectedTrack,
       lastPracticedAt: existing?.lastPracticedAt ?? null,
-      bestSpeedPercent: existing?.bestSpeedPercent ?? null,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     };

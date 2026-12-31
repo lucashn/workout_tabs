@@ -106,6 +106,20 @@
   flex-shrink: 0;
 }
 
+/* Phone landscape hint banner */
+.landscape-hint-banner {
+  background: var(--accent-soft);
+  border-bottom: 1px solid rgba(245, 158, 11, 0.45);
+  color: var(--text-primary);
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.86rem;
+  flex-shrink: 0;
+}
+
 /* Fretboard container */
 .player-fretboard-wrap {
   background: var(--surface-1);
@@ -419,5 +433,47 @@
   }
   .workout-progress-track {
     width: 80px;
+  }
+}
+
+/* Compact player bars specifically on phone landscape (short height + coarse touch) */
+@media (max-height: 500px) and (pointer: coarse) {
+  .player-topbar {
+    flex-wrap: nowrap;
+    min-height: 44px;
+    padding: 4px 8px;
+    gap: 6px;
+  }
+  .player-topbar-left {
+    order: 0;
+    flex: 1 1 140px;
+  }
+  .player-topbar-center {
+    order: 0;
+    width: auto;
+    flex: 0 1 auto;
+  }
+  .player-topbar-right {
+    order: 0;
+  }
+  .player-subtitle {
+    display: none;
+  }
+  .track-select {
+    max-width: 150px;
+    min-height: 34px;
+  }
+  .transport-bar {
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    padding: 4px 8px calc(4px + env(safe-area-inset-bottom, 0px));
+    gap: 6px;
+  }
+  .transport-play {
+    min-width: 44px;
+    min-height: 38px;
+  }
+  .soundfont-status {
+    display: none;
   }
 }

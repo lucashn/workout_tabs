@@ -244,8 +244,7 @@ export class LoopWorkoutPanel {
                             <strong>${escapeHtml(w.name)}</strong>
                             <span>
                               Comp. ${w.startBar}–${w.endBar} · ${w.startSpeed}%→${w.targetSpeed}% (+${w.stepPercent}% / ${w.repeatsPerStep}x)
-                              · Último: ${formatRelativeDate(w.lastPracticedAt)}
-                              ${w.bestSpeedPercent !== null ? ` · Melhor: ${w.bestSpeedPercent}%` : ''}
+                              · Último treino: ${formatRelativeDate(w.lastPracticedAt)}
                             </span>
                           </div>
                           <div style="display:flex; gap:6px;">

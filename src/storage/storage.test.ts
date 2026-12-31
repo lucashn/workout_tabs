@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { resetDbConnection } from './db';
 import { generateId, sha256Hex, sha256HexFallback } from './hash';
 import { getTabById, listRecentTabs, removeFromRecents, saveTab } from './tabRepository';
-import { deleteWorkout, listWorkouts, saveWorkout, updateWorkoutProgress } from './workoutRepository';
+import { deleteWorkout, listWorkouts, markWorkoutPracticed, saveWorkout } from './workoutRepository';
 import { exportBackup, importBackup } from './backup';
 
 function makeBytes(text: string): ArrayBuffer {
@@ -73,7 +73,6 @@ describe('storage layer', () => {
       metronomeEnabled: true,
       muteSelectedTrack: false,
       lastPracticedAt: null,
-      bestSpeedPercent: null,
       createdAt: 1,
       updatedAt: 1,
     });
@@ -84,11 +83,10 @@ describe('storage layer', () => {
     expect(await listRecentTabs()).toHaveLength(0);
     expect(await getTabById(tab1.id)).toBeDefined();
 
-    // Update best progress keeps max
-    await updateWorkoutProgress('wk-1', 75, 100);
-    await updateWorkoutProgress('wk-1', 60, 200);
+    // Update last practiced timestamp
+    await markWorkoutPracticed('wk-1', 100);
+    await markWorkoutPracticed('wk-1', 200);
     const [wk] = await listWorkouts();
-    expect(wk.bestSpeedPercent).toBe(75);
     expect(wk.lastPracticedAt).toBe(200);
 
     // Deleting the last workout cleans up orphan tab not in recents
@@ -123,7 +121,6 @@ describe('storage layer', () => {
       metronomeEnabled: true,
       muteSelectedTrack: false,
       lastPracticedAt: 12345,
-      bestSpeedPercent: 85,
       createdAt: 1,
       updatedAt: 2,
     });
@@ -151,6 +148,6 @@ describe('storage layer', () => {
     );
     const restoredWorkouts = await listWorkouts();
     expect(restoredWorkouts).toHaveLength(1);
-    expect(restoredWorkouts[0].bestSpeedPercent).toBe(85);
+    expect(restoredWorkouts[0].lastPracticedAt).toBe(12345);
   });
 });

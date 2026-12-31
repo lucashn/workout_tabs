@@ -41,6 +41,7 @@ export class PlayerView {
   private readonly loadingOverlayEl: HTMLDivElement;
   private readonly loadingTextEl: HTMLSpanElement;
   private readonly soundfontStatusEl: HTMLSpanElement;
+  private readonly landscapeHintEl: HTMLDivElement;
   private readonly workoutBarEl: HTMLDivElement;
   private readonly playBtn: HTMLButtonElement;
   private readonly barLabelEl: HTMLSpanElement;
@@ -81,6 +82,11 @@ export class PlayerView {
           <button type="button" class="btn-icon" data-action="open-options" title="Opções e Mixer" aria-label="Opções e Mixer">☰</button>
         </div>
       </header>
+
+      <div class="landscape-hint-banner hidden" data-role="landscape-hint" role="status">
+        <span>📱↻ Para melhor visualização da tablatura no celular, gire o aparelho para o modo horizontal.</span>
+        <button type="button" class="btn btn-secondary btn-sm" data-action="dismiss-landscape-hint" title="Fechar aviso">Entendi</button>
+      </div>
 
       <div class="player-fretboard-wrap" data-role="fretboard-wrap"></div>
 
@@ -139,6 +145,7 @@ export class PlayerView {
     this.loadingOverlayEl = this.element.querySelector('[data-role="loading"]')!;
     this.loadingTextEl = this.element.querySelector('[data-role="loading-text"]')!;
     this.soundfontStatusEl = this.element.querySelector('[data-role="sf-status"]')!;
+    this.landscapeHintEl = this.element.querySelector('[data-role="landscape-hint"]')!;
     this.workoutBarEl = this.element.querySelector('[data-role="workout-bar"]')!;
     this.playBtn = this.element.querySelector('[data-action="play-pause"]')!;
     this.barLabelEl = this.element.querySelector('[data-role="bar-label"]')!;
@@ -190,6 +197,18 @@ export class PlayerView {
 
   setZoom(scale: number): void {
     this.zoomValueEl.textContent = formatZoomPercent(scale);
+  }
+
+  setDefaultZoomTooltip(defaultScale: number): void {
+    const label = `Resetar zoom para ${formatZoomPercent(defaultScale)}`;
+    this.zoomValueEl.setAttribute('title', label);
+    if (this.zoomValueEl.hasAttribute('data-tooltip')) {
+      this.zoomValueEl.setAttribute('data-tooltip', label);
+    }
+  }
+
+  setLandscapeHintVisible(visible: boolean): void {
+    this.landscapeHintEl.classList.toggle('hidden', !visible);
   }
 
   setFretboardToggleState(visible: boolean, hasFrets: boolean): void {
@@ -292,6 +311,9 @@ export class PlayerView {
   }
 
   private bindEvents(): void {
+    this.element.querySelector('[data-action="dismiss-landscape-hint"]')?.addEventListener('click', () => {
+      this.setLandscapeHintVisible(false);
+    });
     this.element.querySelector('[data-action="back"]')?.addEventListener('click', () => {
       this.callbacks.onBackHome();
     });

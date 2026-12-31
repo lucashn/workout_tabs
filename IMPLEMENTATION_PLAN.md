@@ -27,7 +27,7 @@ flowchart TD
     Player -- "playedBeatChanged / position / finished" --> Fretboard
     Player -- "playedBeatChanged / position / finished" --> Workouts
     Workouts -- "speed / range / countIn / play / stop" --> Player
-    Workouts -- "atualiza lastPracticedAt & bestSpeed" --> Storage
+    Workouts -- "atualiza lastPracticedAt" --> Storage
 ```
 
 ---
@@ -137,7 +137,6 @@ c:\dev\workout_tabs\
    - `metronomeEnabled: boolean`
    - `muteSelectedTrack: boolean`
    - `lastPracticedAt: number | null`
-   - `bestSpeedPercent: number | null`
    - `createdAt: number`, `updatedAt: number`
 3. **Store `assets`** (`keyPath: 'key'`):
    - `{ key: 'customSoundFont', fileName: string, data: ArrayBuffer, updatedAt: number }`
@@ -183,7 +182,7 @@ stateDiagram-v2
     - Detecta conclusão de repetição no wrap-around do tick (`prevTick` perto de `endTick` → `currentTick` perto de `startTick`) e incrementa `currentRepeat`.
     - Quando `currentRepeat === repeatsPerStep`: seta `api.isLooping = false` para que o alphaTab finalize exatamente no `endTick` e emita `playerFinished`.
   - No `playerFinished` da última repetição:
-    - Atualiza `bestSpeedPercent = Math.max(bestSpeedPercent ?? 0, currentSpeed)` e `lastPracticedAt = Date.now()`.
+    - Atualiza `lastPracticedAt = Date.now()`.
     - Se `currentSpeed >= targetSpeed`: muda estado para `Completed`, mantém reprodução parada e dispara notificação visual ("Workout concluído!").
     - Caso contrário: calcula `nextSpeed = Math.min(targetSpeed, currentSpeed + stepPercent)`, define `api.playbackSpeed = nextSpeed / 100`, ativa `api.countInVolume = 1` (garantindo o **count-in de 1 compasso no novo BPM**), reposiciona `api.tickPosition = startTick`, ajusta `api.isLooping = (repeatsPerStep > 1)` e chama `api.play()`.
   - **Ações rápidas durante o treino:**
@@ -231,7 +230,7 @@ Todas as fases 1–7 e os ajustes pós-uso (layout dos steppers A–B, recarga l
 - Implementar alternância nome da nota vs nº da casa, modo canhoto, ocultação automática para bateria/sem trastes e auto-centralização suave em telas estreitas.
 
 ### Fase 5 — Motor de Workouts Progressivos
-- Implementar `workoutEngine.ts` com toda a lógica de degraus, contagem de repetições, count-in de 1 compasso obrigatório nas trocas de velocidade, parada automática ao concluir e atualização de progresso (`lastPracticedAt`, `bestSpeedPercent`).
+- Implementar `workoutEngine.ts` com toda a lógica de degraus, contagem de repetições, count-in de 1 compasso obrigatório nas trocas de velocidade, parada automática ao concluir e registro de `lastPracticedAt`.
 
 ### Fase 6 — Interface Completa (Views, Drawer, Ergonomia)
 - **Tela Inicial (`homeView.ts`):** abas **Recentes** (busca, remoção segura, exemplos) e **Workouts** (cards com detalhes e botão iniciar direto), botão abrir arquivo, Drag & Drop global e botão importar/exportar backup.

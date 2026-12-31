@@ -12,6 +12,7 @@ export interface HomeViewCallbacks {
   onStartWorkout: (workout: WorkoutRecord) => void;
   onDeleteWorkout: (workoutId: string) => void;
   onToggleTheme: () => void;
+  onOpenAbout: () => void;
   onExportBackup: () => void;
   onImportBackup: () => void;
 }
@@ -86,13 +87,8 @@ export class HomeView {
           </div>
         </div>
         <div class="home-actions">
-          <button type="button" class="btn btn-secondary btn-sm" data-action="export-backup" title="Exportar backup de workouts">
-            <span aria-hidden="true">↗</span>
-            <span class="btn-text-desktop">Exportar</span>
-          </button>
-          <button type="button" class="btn btn-secondary btn-sm" data-action="import-backup" title="Importar backup de workouts">
-            <span aria-hidden="true">↙</span>
-            <span class="btn-text-desktop">Importar</span>
+          <button type="button" class="btn-icon" data-action="open-about" title="Sobre o Workout Tabs" aria-label="Sobre o Workout Tabs">
+            ⓘ
           </button>
           <button type="button" class="btn-icon" data-action="toggle-theme" title="Alternar tema (${this.data.theme === 'dark' ? 'Claro' : 'Escuro'})" aria-label="Alternar tema">
             ${this.data.theme === 'dark' ? '☀' : '☾'}
@@ -254,6 +250,19 @@ export class HomeView {
   }
 
   private renderWorkouts(items: WorkoutRecord[], query: string): string {
+    const backupButtons = `
+      <div class="workouts-backup-actions">
+        <button type="button" class="btn btn-secondary btn-sm" data-action="export-backup" title="Exportar um arquivo JSON de backup com todos os workouts salvos e suas tablaturas vinculadas para transferir entre dispositivos">
+          <span aria-hidden="true">↗</span>
+          <span>Exportar</span>
+        </button>
+        <button type="button" class="btn btn-secondary btn-sm" data-action="import-backup" title="Importar um arquivo JSON de backup para restaurar workouts e suas tablaturas vinculadas neste dispositivo">
+          <span aria-hidden="true">↙</span>
+          <span>Importar</span>
+        </button>
+      </div>
+    `;
+
     if (items.length === 0) {
       return `
         <div class="empty-state">
@@ -264,52 +273,53 @@ export class HomeView {
           : 'Abra uma tablatura, clique em "Loop / Workout" e salve um treino progressivo entre dois compassos.'
         }
           </p>
+          ${!query ? backupButtons : ''}
         </div>
       `;
     }
 
     return `
-      <div class="card-grid">
-        ${items
-        .map((w) => {
-          const tab = this.data.allTabs.get(w.tabId);
-          const trackName = tab?.tracks[w.trackIndex]?.name ?? `Trilha ${w.trackIndex + 1}`;
-          const bestLabel =
-            w.bestSpeedPercent !== null ? `${w.bestSpeedPercent}%` : '—';
-          const reachedTarget =
-            w.bestSpeedPercent !== null && w.bestSpeedPercent >= w.targetSpeed;
-          return `
-              <article class="workout-card">
-                <div class="workout-card-header">
-                  <div>
-                    <h3 class="card-title">${escapeHtml(w.name)}</h3>
-                    <p class="card-subtitle">${escapeHtml(tab?.title ?? 'Tablatura')} · ${escapeHtml(trackName)}</p>
+      <div class="workouts-section-content">
+        <div class="workouts-actions-bar">
+          ${backupButtons}
+        </div>
+        <div class="card-grid">
+          ${items
+          .map((w) => {
+            const tab = this.data.allTabs.get(w.tabId);
+            const trackName = tab?.tracks[w.trackIndex]?.name ?? `Trilha ${w.trackIndex + 1}`;
+            return `
+                <article class="workout-card">
+                  <div class="workout-card-header">
+                    <div>
+                      <h3 class="card-title">${escapeHtml(w.name)}</h3>
+                      <p class="card-subtitle">${escapeHtml(tab?.title ?? 'Tablatura')} · ${escapeHtml(trackName)}</p>
+                    </div>
+                    <button
+                      type="button"
+                      class="btn-icon"
+                      data-delete-workout="${escapeHtml(w.id)}"
+                      title="Excluir workout"
+                      aria-label="Excluir workout ${escapeHtml(w.name)}"
+                    >
+                      🗑
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    class="btn-icon"
-                    data-delete-workout="${escapeHtml(w.id)}"
-                    title="Excluir workout"
-                    aria-label="Excluir workout ${escapeHtml(w.name)}"
-                  >
-                    🗑
-                  </button>
-                </div>
-                <div class="card-meta">
-                  <span class="badge">Comp. ${w.startBar}–${w.endBar}</span>
-                  <span class="badge badge-accent">${w.startSpeed}% → ${w.targetSpeed}% (+${w.stepPercent}% / ${w.repeatsPerStep}x)</span>
-                  <span class="badge${reachedTarget ? ' badge-success' : ''}">Melhor: ${bestLabel}</span>
-                </div>
-                <div class="card-footer">
-                  <span class="card-time">Último treino: ${formatRelativeDate(w.lastPracticedAt)}</span>
-                  <button type="button" class="btn btn-primary btn-sm" data-start-workout="${escapeHtml(w.id)}" title="Abrir a música e iniciar este workout">
-                    ▶ Treinar
-                  </button>
-                </div>
-              </article>
-            `;
-        })
-        .join('')}
+                  <div class="card-meta">
+                    <span class="badge">Comp. ${w.startBar}–${w.endBar}</span>
+                    <span class="badge badge-accent">${w.startSpeed}% → ${w.targetSpeed}% (+${w.stepPercent}% / ${w.repeatsPerStep}x)</span>
+                  </div>
+                  <div class="card-footer">
+                    <span class="card-time">Último treino: ${formatRelativeDate(w.lastPracticedAt)}</span>
+                    <button type="button" class="btn btn-primary btn-sm" data-start-workout="${escapeHtml(w.id)}" title="Abrir a música e iniciar este workout">
+                      ▶ Treinar
+                    </button>
+                  </div>
+                </article>
+              `;
+          })
+          .join('')}
+        </div>
       </div>
     `;
   }
@@ -320,6 +330,9 @@ export class HomeView {
     });
     this.element.querySelector('[data-action="toggle-theme"]')?.addEventListener('click', () => {
       this.callbacks.onToggleTheme();
+    });
+    this.element.querySelector('[data-action="open-about"]')?.addEventListener('click', () => {
+      this.callbacks.onOpenAbout();
     });
     this.element.querySelector('[data-action="export-backup"]')?.addEventListener('click', () => {
       this.callbacks.onExportBackup();

@@ -44,7 +44,7 @@ Este documento consolida a arquitetura, as decisões de produto e as diretrizes 
 ### 3.2 Tela Inicial
 - Duas abas ou regiões principais bem destacadas:
   1. **Recentes:** Lista das tablaturas abertas recentemente, com campo de busca e opção de remover.
-  2. **Workouts:** Lista dos workouts salvos (exibindo música, nome do workout, trilha, compassos, faixa de velocidade, último treino e melhor % atingida), permitindo abrir e iniciar diretamente.
+  2. **Workouts:** Lista dos workouts salvos (exibindo música, nome do workout, trilha, compassos, faixa de velocidade e último treino), permitindo abrir e iniciar diretamente.
 
 ### 3.3 Entrada de Arquivos, Exemplos e Portabilidade
 - **Formatos suportados:** Todos os formatos aceitos pelo alphaTab (`.gp`, `.gp3`, `.gp4`, `.gp5`, `.gpx`, `.gtp`, `.xml`, `.musicxml`, `.mxl`, `.cap`, `.tex`).
@@ -82,7 +82,7 @@ Manter a interface principal limpa, agrupando as opções secundárias em um men
   - **Metrônomo** e **Count-in** (contagem inicial).
   - Importar/redefinir **SoundFont customizado**.
 - **Opções do Braço:** Mostrar/ocultar painel, rótulo nas bolinhas (nome da nota vs nº da casa), modo canhoto.
-- **Aparência e Dados:** Tema (Escuro/Claro) e Exportar/Importar backup.
+- **Aparência:** Tema (Escuro/Claro). (Exportar/Importar backup fica disponível na Tela Inicial.)
 
 ---
 
@@ -121,13 +121,13 @@ Uma mesma música pode ter **múltiplos workouts salvos**, cada um contendo:
 - `startBar` e `endBar` (compassos inicial e final, 1-indexed).
 - `startSpeed` (% inicial, ex.: `50`), `targetSpeed` (% alvo, ex.: `100`), `stepPercent` (incremento %, ex.: `5`), `repeatsPerStep` (repetições por degrau, ex.: `3`).
 - Preferências salvas junto ao workout: `metronomeEnabled` e `muteSelectedTrack` (ou estado de mute/solo relevante).
-- Acompanhamento leve de progresso: `lastPracticedAt` (timestamp do último treino) e `bestSpeedPercent` (melhor % completada).
+- Registro da última execução: `lastPracticedAt` (timestamp do último treino).
 
 ### 6.3 Regras de Execução do Workout
 1. Inicia no `startSpeed` dentro do loop `[startBar, endBar]`.
 2. Conta cada passagem completa pelo intervalo (`repetição 1/N ... N/N`).
 3. **Transição de velocidade (obrigatório):** Ao finalizar a última repetição do degrau atual e avançar para a próxima velocidade, executar **sempre um count-in de 1 compasso no novo andamento** antes de iniciar a repetição, permitindo que o músico respire e absorva o novo BPM.
-4. **Término automático (obrigatório):** Ao completar todas as repetições na velocidade alvo (`targetSpeed`), **parar a reprodução automaticamente**, exibir feedback visual de conclusão e atualizar `lastPracticedAt` e `bestSpeedPercent`.
+4. **Término automático (obrigatório):** Ao completar todas as repetições na velocidade alvo (`targetSpeed`), **parar a reprodução automaticamente**, exibir feedback visual de conclusão e atualizar `lastPracticedAt`.
 5. **Controles durante o treino:** Exibir barra compacta de progresso mostrando velocidade atual (% e BPM efetivo), repetição (`X/Y`) e próximo degrau, com botões rápidos de:
    - **Repetir degrau** (zera a contagem de repetições na velocidade atual).
    - **Voltar degrau** (reduz 1 passo).

@@ -40,8 +40,6 @@ export interface OptionsDrawerCallbacks {
   onFretboardLabelModeChange: (mode: FretboardLabelMode) => void;
   onFretboardLeftHandedChange: (leftHanded: boolean) => void;
   onThemeChange: (theme: ThemeMode) => void;
-  onExportBackup: () => void;
-  onImportBackup: () => void;
 }
 
 export class OptionsDrawer {
@@ -246,14 +244,10 @@ export class OptionsDrawer {
       </section>
 
       <section class="drawer-section">
-        <h3>Aparência &amp; Backup</h3>
+        <h3>Aparência</h3>
         <div class="segmented" role="group" aria-label="Tema">
           <button type="button" data-theme-choice="dark" class="${p.theme === 'dark' ? 'is-active' : ''}" title="Usar tema escuro">Escuro</button>
           <button type="button" data-theme-choice="light" class="${p.theme === 'light' ? 'is-active' : ''}" title="Usar tema claro">Claro</button>
-        </div>
-        <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <button type="button" class="btn btn-secondary btn-sm" data-action="export-backup" title="Exportar workouts e tablaturas vinculadas em JSON">Exportar backup</button>
-          <button type="button" class="btn btn-secondary btn-sm" data-action="import-backup" title="Importar backup JSON de workouts e tablaturas">Importar backup</button>
         </div>
       </section>
     `;
@@ -350,12 +344,6 @@ export class OptionsDrawer {
     });
     this.bodyEl.querySelector('[data-action="reset-sf"]')?.addEventListener('click', () => {
       this.callbacks.onResetSoundFont();
-    });
-    this.bodyEl.querySelector('[data-action="export-backup"]')?.addEventListener('click', () => {
-      this.callbacks.onExportBackup();
-    });
-    this.bodyEl.querySelector('[data-action="import-backup"]')?.addEventListener('click', () => {
-      this.callbacks.onImportBackup();
     });
   }
 }

@@ -38,7 +38,6 @@ function makeWorkout(overrides: Partial<WorkoutRecord> = {}): WorkoutRecord {
     metronomeEnabled: true,
     muteSelectedTrack: true,
     lastPracticedAt: null,
-    bestSpeedPercent: null,
     createdAt: 1,
     updatedAt: 1,
     ...overrides,
@@ -59,12 +58,12 @@ describe('WorkoutEngine', () => {
   it('runs all steps with mandatory count-in on each speed transition and stops automatically at target', () => {
     const adapter = createMockAdapter();
     const states: WorkoutRuntimeState[] = [];
-    const onStepCompleted = vi.fn();
+    const onPracticed = vi.fn();
     const onCompleted = vi.fn();
 
     const engine = new WorkoutEngine(adapter, {
       onStateChange: (s) => states.push(s),
-      onStepCompleted,
+      onPracticed,
       onCompleted,
     });
 
@@ -92,7 +91,7 @@ describe('WorkoutEngine', () => {
     // End of rep 2/2 -> transitions to 90% with mandatory count-in
     vi.mocked(adapter.setCountIn).mockClear();
     engine.onPlayerFinished();
-    expect(onStepCompleted).toHaveBeenCalledWith('w1', 80);
+    expect(onPracticed).toHaveBeenCalledWith('w1');
     expect(engine.getState().currentSpeed).toBe(90);
     expect(engine.getState().currentRepeat).toBe(1);
     expect(engine.getState().isCountingIn).toBe(true);
@@ -104,7 +103,6 @@ describe('WorkoutEngine', () => {
     engine.onPositionChanged(1850);
     engine.onPositionChanged(1020);
     engine.onPlayerFinished();
-    expect(onStepCompleted).toHaveBeenCalledWith('w1', 90);
     expect(engine.getState().currentSpeed).toBe(100);
     expect(engine.getState().nextSpeed).toBeNull();
     expect(adapter.setPlaybackSpeed).toHaveBeenLastCalledWith(1.0);
@@ -113,7 +111,7 @@ describe('WorkoutEngine', () => {
     engine.onPositionChanged(1950);
     engine.onPositionChanged(1010);
     engine.onPlayerFinished();
-    expect(onStepCompleted).toHaveBeenCalledWith('w1', 100);
+    expect(onPracticed).toHaveBeenCalledTimes(4);
     expect(engine.getState().status).toBe('completed');
     expect(engine.getState().completedSteps).toBe(3);
     expect(onCompleted).toHaveBeenCalledWith(workout);

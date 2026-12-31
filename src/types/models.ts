@@ -39,7 +39,6 @@ export interface WorkoutRecord {
   metronomeEnabled: boolean;
   muteSelectedTrack: boolean;
   lastPracticedAt: number | null;
-  bestSpeedPercent: number | null;
   createdAt: number;
   updatedAt: number;
 }

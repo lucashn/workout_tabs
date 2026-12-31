@@ -1,6 +1,12 @@
 # Workout Tabs
 
-Tocador (não editor) de tablaturas no estilo **Guitar Pro** / **TuxGuitar**, construído como **PWA** leve, responsivo e **100% funcional offline** com áudio sintetizado via **[alphaTab](https://alphatab.net/)**.
+Tocador (não editor) de tablaturas no estilo TuxGuitar, responsivo (testado em desktop, notebook, tablet e celular), instalável para uso offline e com áudio sintetizado via **[alphaTab](https://alphatab.net/)**.
+
+---
+
+## Disponibilidade
+
+O aplicativo pode ser utilizado online (e opcionalmente instalado para uso offline) em **[https://lucashn.github.io/workout_tabs](https://lucashn.github.io/workout_tabs/)**.
 
 ---
 
@@ -120,7 +126,7 @@ npm run preview
 
 ---
 
-## Stack Técnica
+## Tecnologias
 
 - **Linguagens:** HTML, TypeScript e CSS
 - **Tablatura & Síntese do som:** [`@coderline/alphatab`](https://alphatab.net/) + `@coderline/alphatab-vite`
@@ -131,4 +137,9 @@ npm run preview
 
 ## Licença
 
-Este projeto está licenciado sob a **GNU General Public License v3.0 (GPLv3)** — consulte o arquivo [LICENSE](./LICENSE) ou [gnu.org/licenses/gpl-3.0](https://www.gnu.org/licenses/gpl-3.0.html) para mais detalhes.
+Este projeto está licenciado sob a GNU General Public License v3.0 (GPLv3) — consulte o arquivo [LICENSE](./LICENSE) ou [gnu.org/licenses/gpl-3.0](https://www.gnu.org/licenses/gpl-3.0.html) para mais detalhes.
+
+## Autoria
+
+Desenvolvido por Lucas Hermann Negri (**[github.com/lucashn](github.com/lucashn)**). Baseado no
+excelente **[alphaTab](https://alphatab.net/)** e implementado com o uso do Gemini.
