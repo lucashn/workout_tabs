@@ -40,6 +40,7 @@ export class HomeView {
 
   private activeSection: HomeTabSection = 'recents';
   private searchQuery = '';
+  private searchRafId: number | null = null;
   private renderedSamplesRef: BuiltInTabDefinition[] | null = null;
   private data: HomeViewData = {
     recents: [],
@@ -138,11 +139,33 @@ export class HomeView {
     this.samplesGridEl = this.element.querySelector('[data-role="samples-grid"]')!;
 
     this.element.addEventListener('click', this.handleClick);
-    this.searchInputEl.addEventListener('input', () => {
-      this.searchQuery = this.searchInputEl.value;
+    this.searchInputEl.addEventListener('input', this.handleSearchInput);
+  }
+
+  destroy(): void {
+    if (this.searchRafId !== null) {
+      window.cancelAnimationFrame(this.searchRafId);
+      this.searchRafId = null;
+    }
+    this.element.removeEventListener('click', this.handleClick);
+    this.searchInputEl.removeEventListener('input', this.handleSearchInput);
+  }
+
+  private readonly handleSearchInput = (): void => {
+    this.searchQuery = this.searchInputEl.value;
+    if (this.searchRafId !== null) {
+      window.cancelAnimationFrame(this.searchRafId);
+      this.searchRafId = null;
+    }
+    if (this.searchQuery === '') {
+      this.renderList();
+      return;
+    }
+    this.searchRafId = window.requestAnimationFrame(() => {
+      this.searchRafId = null;
       this.renderList();
     });
-  }
+  };
 
   setData(data: HomeViewData): void {
     this.data = data;

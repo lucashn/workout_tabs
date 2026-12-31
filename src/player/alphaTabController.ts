@@ -20,7 +20,6 @@ export class LoadCancelledError extends Error {
 export interface AlphaTabControllerEvents {
   onScoreLoaded?: (score: alphaTab.model.Score) => void;
   onSoundFontLoaded?: () => void;
-  onPlayerReady?: () => void;
   onPlayerStateChanged?: (playing: boolean) => void;
   onPlayedBeatChanged?: (beat: alphaTab.model.Beat) => void;
   onPositionChanged?: (args: {
@@ -52,11 +51,11 @@ export class AlphaTabController {
   private transposeSemitones = 0;
   private soundFontReady = false;
   private pendingCustomSoundFont: ArrayBuffer | null = null;
-  private pendingLoadedScore: alphaTab.model.Score | null = null;
-  private resolvePendingScore: ((score: alphaTab.model.Score) => void) | null = null;
-  private rejectPendingScore: ((err: Error) => void) | null = null;
-  private loadToken = 0;
-  private pendingLoadToken = 0;
+  private pendingLoad: {
+    loadedScore: alphaTab.model.Score | null;
+    resolve: (score: alphaTab.model.Score) => void;
+    reject: (err: Error) => void;
+  } | null = null;
   private resizeTimer: number | null = null;
   private readonly handleResize = (): void => {
     if (this.resizeTimer !== null) {
@@ -85,10 +84,6 @@ export class AlphaTabController {
 
   getMixer(): MixerController {
     return this.mixer;
-  }
-
-  getScore(): alphaTab.model.Score | null {
-    return this.currentScore;
   }
 
   getSelectedTrackIndex(): number {
@@ -176,23 +171,14 @@ export class AlphaTabController {
       this.selectedTrackIndex = 0;
       this.mixer.resetForScore(score.tracks);
       this.events.onScoreLoaded?.(score);
-      if (this.resolvePendingScore && this.pendingLoadToken === this.loadToken) {
-        this.pendingLoadedScore = score;
+      if (this.pendingLoad) {
+        this.pendingLoad.loadedScore = score;
       }
     });
 
     api.postRenderFinished.on(() => {
-      if (
-        this.resolvePendingScore &&
-        this.pendingLoadedScore &&
-        this.pendingLoadToken === this.loadToken
-      ) {
-        const res = this.resolvePendingScore;
-        const score = this.pendingLoadedScore;
-        this.resolvePendingScore = null;
-        this.rejectPendingScore = null;
-        this.pendingLoadedScore = null;
-        res(score);
+      if (this.pendingLoad?.loadedScore) {
+        this.settlePendingLoad({ score: this.pendingLoad.loadedScore });
       }
     });
 
@@ -203,7 +189,6 @@ export class AlphaTabController {
 
     api.playerReady.on(() => {
       api.masterVolume = this.mixer.getMasterVolume();
-      this.events.onPlayerReady?.();
     });
 
     api.playerStateChanged.on((args) => {
@@ -239,12 +224,9 @@ export class AlphaTabController {
 
     api.error.on((err) => {
       const message = err instanceof Error ? err.message : String(err);
-      if (this.rejectPendingScore) {
-        const rej = this.rejectPendingScore;
-        this.resolvePendingScore = null;
-        this.rejectPendingScore = null;
-        this.pendingLoadedScore = null;
-        rej(new Error(message));
+      if (this.pendingLoad) {
+        this.settlePendingLoad({ error: new Error(message) });
+        return;
       }
       this.events.onError?.(message);
     });
@@ -258,21 +240,29 @@ export class AlphaTabController {
     window.addEventListener('resize', this.handleResize);
   }
 
+  private settlePendingLoad(
+    outcome: { score: alphaTab.model.Score } | { error: Error }
+  ): void {
+    const pending = this.pendingLoad;
+    if (!pending) return;
+    this.pendingLoad = null;
+    if ('score' in outcome) pending.resolve(outcome.score);
+    else pending.reject(outcome.error);
+  }
+
+  private updateAndRender(apply: (api: alphaTab.AlphaTabApi) => void): void {
+    if (!this.api) return;
+    apply(this.api);
+    this.api.updateSettings();
+    this.api.render();
+  }
+
   async loadTab(tab: TabRecord): Promise<alphaTab.model.Score> {
     this.init();
     const api = this.api;
     if (!api) throw new Error('AlphaTab não inicializado.');
 
-    if (this.rejectPendingScore) {
-      const prevReject = this.rejectPendingScore;
-      this.resolvePendingScore = null;
-      this.rejectPendingScore = null;
-      this.pendingLoadedScore = null;
-      prevReject(new LoadCancelledError());
-    }
-
-    const token = ++this.loadToken;
-    this.pendingLoadToken = token;
+    this.settlePendingLoad({ error: new LoadCancelledError() });
 
     api.stop();
     api.playbackRange = null;
@@ -280,15 +270,10 @@ export class AlphaTabController {
     api.playbackSpeed = 1;
     this.scrollElement.scrollLeft = 0;
     this.scrollElement.scrollTop = 0;
+    this.transposeSemitones = 0;
 
-    if (this.transposeSemitones !== 0) {
-      this.transposeSemitones = 0;
-    }
-
-    this.pendingLoadedScore = null;
     const promise = new Promise<alphaTab.model.Score>((resolve, reject) => {
-      this.resolvePendingScore = resolve;
-      this.rejectPendingScore = reject;
+      this.pendingLoad = { loadedScore: null, resolve, reject };
     });
 
     if (tab.format === 'alphatex') {
@@ -334,59 +319,45 @@ export class AlphaTabController {
 
   setZoom(scale: number): number {
     this.currentZoom = clampZoom(scale);
-    if (this.api) {
-      this.api.settings.display.scale = this.currentZoom;
-      this.api.settings.player.scrollOffsetX = this.computeHorizontalScrollOffsetX();
-      this.api.updateSettings();
-      this.api.render();
-    }
+    this.updateAndRender((api) => {
+      api.settings.display.scale = this.currentZoom;
+      api.settings.player.scrollOffsetX = this.computeHorizontalScrollOffsetX();
+    });
     return this.currentZoom;
   }
 
   setTheme(theme: ThemeMode): void {
     this.currentTheme = theme;
-    if (this.api) {
-      applyAlphaTabTheme(this.api.settings, theme);
-      this.api.updateSettings();
-      this.api.render();
-    }
+    this.updateAndRender((api) => applyAlphaTabTheme(api.settings, theme));
   }
 
   setNotationProfile(profile: NotationProfile): void {
     this.notationProfile = profile;
-    if (this.api) {
-      this.api.settings.display.staveProfile = this.mapStaveProfile(profile);
-      this.api.updateSettings();
-      this.api.render();
-    }
+    this.updateAndRender((api) => {
+      api.settings.display.staveProfile = this.mapStaveProfile(profile);
+    });
   }
 
   setLayoutMode(mode: PlayerLayoutMode): void {
     this.layoutMode = mode;
-    if (this.api) {
-      this.api.settings.display.layoutMode = this.mapLayoutMode(mode);
-      this.api.settings.player.scrollOffsetX = this.computeHorizontalScrollOffsetX();
-      this.api.updateSettings();
-      this.api.render();
-    }
+    this.updateAndRender((api) => {
+      api.settings.display.layoutMode = this.mapLayoutMode(mode);
+      api.settings.player.scrollOffsetX = this.computeHorizontalScrollOffsetX();
+    });
   }
 
   setChordDiagrams(enabled: boolean): void {
     this.chordDiagrams = enabled;
-    if (this.api) {
-      this.api.settings.notation.elements.set(alphaTab.NotationElement.ChordDiagrams, enabled);
-      this.api.updateSettings();
-      this.api.render();
-    }
+    this.updateAndRender((api) => {
+      api.settings.notation.elements.set(alphaTab.NotationElement.ChordDiagrams, enabled);
+    });
   }
 
   setLyrics(enabled: boolean): void {
     this.lyrics = enabled;
-    if (this.api) {
-      this.api.settings.notation.elements.set(alphaTab.NotationElement.EffectLyrics, enabled);
-      this.api.updateSettings();
-      this.api.render();
-    }
+    this.updateAndRender((api) => {
+      api.settings.notation.elements.set(alphaTab.NotationElement.EffectLyrics, enabled);
+    });
   }
 
   setTranspose(semitones: number): void {
@@ -505,13 +476,7 @@ export class AlphaTabController {
       window.clearTimeout(this.resizeTimer);
       this.resizeTimer = null;
     }
-    if (this.rejectPendingScore) {
-      const prevReject = this.rejectPendingScore;
-      this.resolvePendingScore = null;
-      this.rejectPendingScore = null;
-      this.pendingLoadedScore = null;
-      prevReject(new LoadCancelledError());
-    }
+    this.settlePendingLoad({ error: new LoadCancelledError() });
     this.api?.destroy();
     this.api = null;
   }

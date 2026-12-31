@@ -7,6 +7,7 @@ import type {
   TrackMixerState,
 } from '../types/models';
 import { escapeHtml } from '../utils/formatters';
+import { setElementTooltip } from '../utils/tooltips';
 import { OverlayController } from './overlayPanel';
 
 export interface OptionsDrawerState {
@@ -23,7 +24,6 @@ export interface OptionsDrawerState {
 }
 
 export interface OptionsDrawerCallbacks {
-  onClose: () => void;
   onNotationProfileChange: (profile: NotationProfile) => void;
   onLayoutModeChange: (mode: PlayerLayoutMode) => void;
   onChordDiagramsChange: (enabled: boolean) => void;
@@ -49,6 +49,7 @@ export class OptionsDrawer {
   private readonly overlay: OverlayController;
   private readonly callbacks: OptionsDrawerCallbacks;
   private state: OptionsDrawerState;
+  private renderedStructureKey = '';
 
   constructor(initialState: OptionsDrawerState, callbacks: OptionsDrawerCallbacks) {
     this.state = initialState;
@@ -68,7 +69,7 @@ export class OptionsDrawer {
 
     const panelEl = this.element.querySelector<HTMLElement>('.drawer-panel')!;
     this.bodyEl = this.element.querySelector<HTMLDivElement>('.panel-body')!;
-    this.overlay = new OverlayController(this.element, panelEl, () => this.callbacks.onClose());
+    this.overlay = new OverlayController(this.element, panelEl);
 
     this.bodyEl.addEventListener('click', this.handleBodyClick);
     this.bodyEl.addEventListener('input', this.handleBodyInput);
@@ -77,16 +78,93 @@ export class OptionsDrawer {
   open(state: OptionsDrawerState): void {
     this.state = state;
     this.overlay.open();
-    this.renderBody();
+    this.syncOrRenderBody(false);
     this.bodyEl.scrollTop = 0;
   }
 
   update(state: OptionsDrawerState): void {
     this.state = state;
     if (this.overlay.getIsOpen()) {
-      const prevScroll = this.bodyEl.scrollTop;
+      this.syncOrRenderBody(true);
+    }
+  }
+
+  private getStructureKey(): string {
+    const s = this.state;
+    return `${s.customSoundFontName ?? ''}|${s.tracks.map((t) => `${t.index}:${t.name}`).join(',')}`;
+  }
+
+  private syncOrRenderBody(preserveScroll: boolean): void {
+    const nextKey = this.getStructureKey();
+    if (nextKey !== this.renderedStructureKey) {
+      const prevScroll = preserveScroll ? this.bodyEl.scrollTop : 0;
+      this.renderedStructureKey = nextKey;
       this.renderBody();
-      this.bodyEl.scrollTop = prevScroll;
+      if (preserveScroll) this.bodyEl.scrollTop = prevScroll;
+      return;
+    }
+    this.syncBodyInPlace();
+  }
+
+  private syncBodyInPlace(): void {
+    const s = this.state;
+    const p = s.preferences;
+
+    const syncGroup = (attr: string, activeValue: string) => {
+      this.bodyEl.querySelectorAll<HTMLButtonElement>(`[${attr}]`).forEach((btn) => {
+        btn.classList.toggle('is-active', btn.getAttribute(attr) === activeValue);
+      });
+    };
+    syncGroup('data-notation', s.notationProfile);
+    syncGroup('data-layout', s.layoutMode);
+    syncGroup('data-label-mode', p.fretboardLabelMode);
+    syncGroup('data-theme-choice', p.theme);
+
+    const toggleValues: Record<string, boolean> = {
+      chords: s.chordDiagrams,
+      lyrics: s.lyrics,
+      metronome: s.metronomeEnabled,
+      countin: s.countInEnabled,
+      fretboard: p.fretboardVisible,
+      lefthanded: p.fretboardLeftHanded,
+    };
+    for (const [key, on] of Object.entries(toggleValues)) {
+      const btn = this.bodyEl.querySelector<HTMLButtonElement>(`[data-toggle="${key}"]`);
+      if (btn) {
+        btn.classList.toggle('is-on', on);
+        btn.setAttribute('aria-pressed', String(on));
+      }
+    }
+
+    const transposeVal = this.bodyEl.querySelector('.stepper-val');
+    if (transposeVal) {
+      transposeVal.textContent = s.transposeSemitones > 0 ? `+${s.transposeSemitones}` : String(s.transposeSemitones);
+    }
+
+    const masterVolLabel = this.bodyEl.querySelector<HTMLElement>('[data-role="master-vol-label"]');
+    if (masterVolLabel) {
+      masterVolLabel.textContent = `${Math.round(p.masterVolume * 100)}%`;
+    }
+    const masterVolInput = this.bodyEl.querySelector<HTMLInputElement>('[data-role="master-volume"]');
+    if (masterVolInput && document.activeElement !== masterVolInput) {
+      masterVolInput.value = String(p.masterVolume);
+    }
+
+    for (const track of s.tracks) {
+      const muteBtn = this.bodyEl.querySelector<HTMLButtonElement>(`[data-mute="${track.index}"]`);
+      if (muteBtn) {
+        muteBtn.classList.toggle('is-mute', track.mute);
+        setElementTooltip(muteBtn, track.mute ? 'Desmutar trilha' : 'Mutar trilha');
+      }
+      const soloBtn = this.bodyEl.querySelector<HTMLButtonElement>(`[data-solo="${track.index}"]`);
+      if (soloBtn) {
+        soloBtn.classList.toggle('is-solo', track.solo);
+        setElementTooltip(soloBtn, track.solo ? 'Desativar solo desta trilha' : 'Solar apenas esta trilha');
+      }
+      const volInput = this.bodyEl.querySelector<HTMLInputElement>(`[data-volume="${track.index}"]`);
+      if (volInput && document.activeElement !== volInput) {
+        volInput.value = String(track.volume);
+      }
     }
   }
 
@@ -261,25 +339,16 @@ export class OptionsDrawer {
     if (d.action === 'import-sf') return this.callbacks.onImportSoundFont();
     if (d.action === 'reset-sf') return this.callbacks.onResetSoundFont();
 
-    switch (d.toggle) {
-      case 'chords':
-        this.callbacks.onChordDiagramsChange(!this.state.chordDiagrams);
-        break;
-      case 'lyrics':
-        this.callbacks.onLyricsChange(!this.state.lyrics);
-        break;
-      case 'metronome':
-        this.callbacks.onMetronomeChange(!this.state.metronomeEnabled);
-        break;
-      case 'countin':
-        this.callbacks.onCountInChange(!this.state.countInEnabled);
-        break;
-      case 'fretboard':
-        this.callbacks.onFretboardVisibleChange(!this.state.preferences.fretboardVisible);
-        break;
-      case 'lefthanded':
-        this.callbacks.onFretboardLeftHandedChange(!this.state.preferences.fretboardLeftHanded);
-        break;
+    if (d.toggle) {
+      const toggleHandlers: Record<string, () => void> = {
+        chords: () => this.callbacks.onChordDiagramsChange(!this.state.chordDiagrams),
+        lyrics: () => this.callbacks.onLyricsChange(!this.state.lyrics),
+        metronome: () => this.callbacks.onMetronomeChange(!this.state.metronomeEnabled),
+        countin: () => this.callbacks.onCountInChange(!this.state.countInEnabled),
+        fretboard: () => this.callbacks.onFretboardVisibleChange(!this.state.preferences.fretboardVisible),
+        lefthanded: () => this.callbacks.onFretboardLeftHandedChange(!this.state.preferences.fretboardLeftHanded),
+      };
+      toggleHandlers[d.toggle]?.();
     }
   };
 

@@ -1,5 +1,6 @@
 import { idbGetAll, runTx } from './db';
 import { getTabById, type TabBlobRecord } from './tabRepository';
+import { clampWorkoutNumbers } from '../workouts/workoutEngine';
 import type {
   BackupPayload,
   BackupTabEntry,
@@ -8,7 +9,7 @@ import type {
   WorkoutRecord,
 } from '../types/models';
 
-const CHUNK_SIZE = 0x8000;
+const CHUNK_SIZE = 0x2000;
 
 export function arrayBufferToBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
@@ -91,22 +92,14 @@ function normalizeWorkout(raw: unknown): WorkoutRecord {
   }
 
   const now = Date.now();
-  const startBar = Math.max(1, Math.round(asFiniteNumber(w.startBar, 1)));
-  const endBar = Math.max(startBar, Math.round(asFiniteNumber(w.endBar, startBar)));
-  const startSpeed = Math.max(10, Math.min(200, Math.round(asFiniteNumber(w.startSpeed, 50))));
-  const targetSpeed = Math.max(startSpeed, Math.min(250, Math.round(asFiniteNumber(w.targetSpeed, 100))));
+  const nums = clampWorkoutNumbers(w);
 
   return {
     id: w.id,
     tabId: w.tabId,
-    name: typeof w.name === 'string' && w.name.trim() ? w.name : `Treino ${startBar}–${endBar}`,
+    name: typeof w.name === 'string' && w.name.trim() ? w.name : `Treino ${nums.startBar}–${nums.endBar}`,
     trackIndex: Math.max(0, Math.round(asFiniteNumber(w.trackIndex, 0))),
-    startBar,
-    endBar,
-    startSpeed,
-    targetSpeed,
-    stepPercent: Math.max(1, Math.min(50, Math.round(asFiniteNumber(w.stepPercent, 5)))),
-    repeatsPerStep: Math.max(1, Math.min(50, Math.round(asFiniteNumber(w.repeatsPerStep, 3)))),
+    ...nums,
     metronomeEnabled: typeof w.metronomeEnabled === 'boolean' ? w.metronomeEnabled : true,
     muteSelectedTrack: Boolean(w.muteSelectedTrack),
     lastPracticedAt: typeof w.lastPracticedAt === 'number' && Number.isFinite(w.lastPracticedAt)

@@ -62,10 +62,20 @@ export async function saveTab(input: SaveTabInput): Promise<TabRecord> {
 }
 
 export async function getTabById(id: string): Promise<TabRecord | undefined> {
-  const [rawMeta, blob] = await Promise.all([
-    idbGet<TabMetadata & { data?: ArrayBuffer }>('tabs', id),
-    idbGet<TabBlobRecord>('tabBlobs', id),
-  ]);
+  let rawMeta: (TabMetadata & { data?: ArrayBuffer }) | undefined;
+  let blob: TabBlobRecord | undefined;
+
+  await runTx(['tabs', 'tabBlobs'], 'readonly', (tx) => {
+    const metaReq = tx.objectStore('tabs').get(id);
+    metaReq.onsuccess = () => {
+      rawMeta = metaReq.result as (TabMetadata & { data?: ArrayBuffer }) | undefined;
+    };
+    const blobReq = tx.objectStore('tabBlobs').get(id);
+    blobReq.onsuccess = () => {
+      blob = blobReq.result as TabBlobRecord | undefined;
+    };
+  });
+
   if (!rawMeta) return undefined;
 
   const { data: legacyData, ...meta } = rawMeta;

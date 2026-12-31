@@ -64,6 +64,8 @@ export class PlayerView {
   private currentSpeedPercent = 100;
   private isSpeedPopoverOpen = false;
   private readonly callbacks: PlayerViewCallbacks;
+  private readonly workoutActions: Record<string, () => void>;
+  private readonly playerActions: Record<string, () => void>;
 
   private readonly handleDocumentPointerDown = (e: MouseEvent): void => {
     if (!this.isSpeedPopoverOpen) return;
@@ -251,6 +253,34 @@ export class PlayerView {
     this.loopBtn = this.element.querySelector('[data-action="toggle-loop"]')!;
     this.metronomeBtn = this.element.querySelector('[data-action="toggle-metronome"]')!;
 
+    this.workoutActions = {
+      prev: () => this.callbacks.onWorkoutPrevStep(),
+      repeat: () => this.callbacks.onWorkoutRepeatStep(),
+      next: () => this.callbacks.onWorkoutNextStep(),
+      restart: () => this.callbacks.onWorkoutRestart(),
+      exit: () => this.callbacks.onWorkoutExit(),
+    };
+    this.playerActions = {
+      'dismiss-landscape-hint': () => this.setLandscapeHintVisible(false),
+      back: () => this.callbacks.onBackHome(),
+      'zoom-out': () => this.callbacks.onZoomChange(-0.1),
+      'zoom-in': () => this.callbacks.onZoomChange(0.1),
+      'zoom-reset': () => this.callbacks.onZoomReset(),
+      'toggle-fretboard': () => this.callbacks.onToggleFretboard(),
+      'open-options': () => this.callbacks.onOpenOptions(),
+      rewind: () => this.callbacks.onRewind(),
+      'play-pause': () => this.callbacks.onPlayPause(),
+      stop: () => this.callbacks.onStop(),
+      'prev-bar': () => this.callbacks.onPrevBar(),
+      'next-bar': () => this.callbacks.onNextBar(),
+      'speed-down': () => this.callbacks.onSpeedDelta(-1),
+      'speed-up': () => this.callbacks.onSpeedDelta(1),
+      'speed-pick': () => (this.isSpeedPopoverOpen ? this.closeSpeedPopover() : this.openSpeedPopover()),
+      'toggle-loop': () => this.callbacks.onToggleLoop(),
+      'toggle-metronome': () => this.callbacks.onToggleMetronome(),
+      'open-workout': () => this.callbacks.onOpenLoopWorkout(),
+    };
+
     this.element.querySelector('[data-role="fretboard-wrap"]')!.appendChild(this.fretboard.element);
     this.bindEvents();
   }
@@ -266,6 +296,7 @@ export class PlayerView {
 
   destroy(): void {
     this.closeSpeedPopover();
+    this.fretboard.destroy();
   }
 
   setLoading(loading: boolean, message = 'Carregando tablatura...'): void {
@@ -394,7 +425,7 @@ export class PlayerView {
       this.speedPopoverEl.style.transform = `translateX(calc(-50% + ${Math.round(shiftX)}px))`;
     }
 
-    document.addEventListener('mousedown', this.handleDocumentPointerDown);
+    document.addEventListener('pointerdown', this.handleDocumentPointerDown);
     document.addEventListener('keydown', this.handleDocumentKeyDown);
     this.speedInputEl.focus();
     this.speedInputEl.select();
@@ -405,7 +436,7 @@ export class PlayerView {
     this.isSpeedPopoverOpen = false;
     this.speedPopoverEl.classList.add('hidden');
     this.speedValueEl.setAttribute('aria-expanded', 'false');
-    document.removeEventListener('mousedown', this.handleDocumentPointerDown);
+    document.removeEventListener('pointerdown', this.handleDocumentPointerDown);
     document.removeEventListener('keydown', this.handleDocumentKeyDown);
   }
 
@@ -448,75 +479,13 @@ export class PlayerView {
       return;
     }
 
-    switch (d.waction) {
-      case 'prev':
-        return this.callbacks.onWorkoutPrevStep();
-      case 'repeat':
-        return this.callbacks.onWorkoutRepeatStep();
-      case 'next':
-        return this.callbacks.onWorkoutNextStep();
-      case 'restart':
-        return this.callbacks.onWorkoutRestart();
-      case 'exit':
-        return this.callbacks.onWorkoutExit();
+    if (d.waction) {
+      this.workoutActions[d.waction]?.();
+      return;
     }
 
-    switch (d.action) {
-      case 'dismiss-landscape-hint':
-        this.setLandscapeHintVisible(false);
-        break;
-      case 'back':
-        this.callbacks.onBackHome();
-        break;
-      case 'zoom-out':
-        this.callbacks.onZoomChange(-0.1);
-        break;
-      case 'zoom-in':
-        this.callbacks.onZoomChange(0.1);
-        break;
-      case 'zoom-reset':
-        this.callbacks.onZoomReset();
-        break;
-      case 'toggle-fretboard':
-        this.callbacks.onToggleFretboard();
-        break;
-      case 'open-options':
-        this.callbacks.onOpenOptions();
-        break;
-      case 'rewind':
-        this.callbacks.onRewind();
-        break;
-      case 'play-pause':
-        this.callbacks.onPlayPause();
-        break;
-      case 'stop':
-        this.callbacks.onStop();
-        break;
-      case 'prev-bar':
-        this.callbacks.onPrevBar();
-        break;
-      case 'next-bar':
-        this.callbacks.onNextBar();
-        break;
-      case 'speed-down':
-        this.callbacks.onSpeedDelta(-1);
-        break;
-      case 'speed-up':
-        this.callbacks.onSpeedDelta(1);
-        break;
-      case 'speed-pick':
-        if (this.isSpeedPopoverOpen) this.closeSpeedPopover();
-        else this.openSpeedPopover();
-        break;
-      case 'toggle-loop':
-        this.callbacks.onToggleLoop();
-        break;
-      case 'toggle-metronome':
-        this.callbacks.onToggleMetronome();
-        break;
-      case 'open-workout':
-        this.callbacks.onOpenLoopWorkout();
-        break;
+    if (d.action) {
+      this.playerActions[d.action]?.();
     }
   };
 }

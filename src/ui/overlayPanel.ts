@@ -1,7 +1,6 @@
 export class OverlayController {
   readonly backdropEl: HTMLElement;
   readonly panelEl: HTMLElement;
-  private readonly onCloseCallback?: () => void;
   private isOpen = false;
 
   private readonly handleKeyDown = (e: KeyboardEvent): void => {
@@ -26,10 +25,9 @@ export class OverlayController {
     this.panelEl.classList.remove('is-opening');
   };
 
-  constructor(backdropEl: HTMLElement, panelEl: HTMLElement, onClose?: () => void) {
+  constructor(backdropEl: HTMLElement, panelEl: HTMLElement) {
     this.backdropEl = backdropEl;
     this.panelEl = panelEl;
-    this.onCloseCallback = onClose;
 
     this.backdropEl.addEventListener('click', this.handleBackdropClick);
     this.panelEl.addEventListener('animationend', this.handleAnimationEnd);
@@ -50,7 +48,6 @@ export class OverlayController {
     this.panelEl.classList.remove('is-opening');
     this.backdropEl.classList.add('hidden');
     window.removeEventListener('keydown', this.handleKeyDown);
-    this.onCloseCallback?.();
   }
 
   getIsOpen(): boolean {

@@ -34,6 +34,42 @@ export interface WorkoutEngineCallbacks {
   onCompleted?: (workout: WorkoutRecord) => void;
 }
 
+export interface WorkoutNumericParams {
+  startBar: number;
+  endBar: number;
+  startSpeed: number;
+  targetSpeed: number;
+  stepPercent: number;
+  repeatsPerStep: number;
+}
+
+export function clampWorkoutNumbers(
+  raw: Partial<WorkoutNumericParams>,
+  maxBar?: number
+): WorkoutNumericParams {
+  const barCap = maxBar !== undefined ? Math.max(1, Math.round(maxBar)) : Number.POSITIVE_INFINITY;
+  const validNum = (v: unknown, fallback: number) =>
+    typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+
+  const startBar = Math.max(1, Math.min(barCap, Math.round(validNum(raw.startBar, 1)) || 1));
+  const endBar = Math.max(
+    startBar,
+    Math.min(barCap, Math.round(validNum(raw.endBar, startBar)) || startBar)
+  );
+  const startSpeed = Math.max(10, Math.min(200, Math.round(validNum(raw.startSpeed, 50)) || 50));
+  const targetSpeed = Math.max(
+    startSpeed,
+    Math.min(250, Math.round(validNum(raw.targetSpeed, 100)) || 100)
+  );
+  const stepPercent = Math.max(1, Math.min(50, Math.round(validNum(raw.stepPercent, 5)) || 5));
+  const repeatsPerStep = Math.max(
+    1,
+    Math.min(50, Math.round(validNum(raw.repeatsPerStep, 3)) || 3)
+  );
+
+  return { startBar, endBar, startSpeed, targetSpeed, stepPercent, repeatsPerStep };
+}
+
 export function buildSpeedSteps(
   startSpeed: number,
   targetSpeed: number,

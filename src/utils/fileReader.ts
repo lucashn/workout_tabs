@@ -1,43 +1,45 @@
-export async function readFileAsArrayBuffer(file: File): Promise<ArrayBuffer> {
-  if (typeof file.arrayBuffer === 'function') {
-    try {
-      return await file.arrayBuffer();
-    } catch {
-      // Fallback to FileReader for some mobile/Drive content providers
-    }
+async function readWithFallback<T>(
+  nativeRead: () => Promise<T>,
+  startReader: (reader: FileReader) => void,
+  isValidResult: (value: unknown) => value is T,
+  errorMsg: string
+): Promise<T> {
+  try {
+    return await nativeRead();
+  } catch {
+    // Fallback to FileReader for mobile/Drive content providers
   }
-  return new Promise<ArrayBuffer>((resolve, reject) => {
+  return new Promise<T>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
-      if (reader.result instanceof ArrayBuffer) {
-        resolve(reader.result);
-      } else {
-        reject(new Error('Não foi possível ler o conteúdo do arquivo.'));
-      }
+      if (isValidResult(reader.result)) resolve(reader.result);
+      else reject(new Error(errorMsg));
     };
     reader.onerror = () => reject(reader.error ?? new Error('Erro ao ler o arquivo.'));
-    reader.readAsArrayBuffer(file);
+    startReader(reader);
   });
 }
 
-export async function readFileAsText(file: File): Promise<string> {
-  if (typeof file.text === 'function') {
-    try {
-      return await file.text();
-    } catch {
-      // Fallback to FileReader for some mobile/Drive content providers
-    }
-  }
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        resolve(reader.result);
-      } else {
-        reject(new Error('Não foi possível ler o texto do arquivo.'));
-      }
-    };
-    reader.onerror = () => reject(reader.error ?? new Error('Erro ao ler o arquivo.'));
-    reader.readAsText(file);
-  });
+export function readFileAsArrayBuffer(file: File): Promise<ArrayBuffer> {
+  return readWithFallback(
+    () =>
+      typeof file.arrayBuffer === 'function'
+        ? file.arrayBuffer()
+        : Promise.reject(new Error('arrayBuffer indisponível')),
+    (r) => r.readAsArrayBuffer(file),
+    (v): v is ArrayBuffer => v instanceof ArrayBuffer,
+    'Não foi possível ler o conteúdo do arquivo.'
+  );
+}
+
+export function readFileAsText(file: File): Promise<string> {
+  return readWithFallback(
+    () =>
+      typeof file.text === 'function'
+        ? file.text()
+        : Promise.reject(new Error('text indisponível')),
+    (r) => r.readAsText(file),
+    (v): v is string => typeof v === 'string',
+    'Não foi possível ler o texto do arquivo.'
+  );
 }

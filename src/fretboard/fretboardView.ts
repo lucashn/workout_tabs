@@ -90,6 +90,7 @@ export class FretboardView {
   private noteElements = new Map<string, SVGGElement>();
   private activeKeys = new Set<string>();
   private lastPositions: FretPosition[] = [];
+  private scrollRafId: number | null = null;
 
   constructor() {
     this.element = document.createElement('div');
@@ -143,6 +144,7 @@ export class FretboardView {
   }
 
   setTrackInfo(info: TrackFretboardInfo): void {
+    this.cancelPendingScroll();
     this.info = info;
     this.activeKeys.clear();
     this.renderedBarKey = '';
@@ -174,6 +176,16 @@ export class FretboardView {
   }
 
   setActiveKeys(keys: Set<string>): void {
+    if (keys.size === 0 && this.activeKeys.size === 0) return;
+
+    if (keys.size === 0) {
+      for (const prev of this.activeKeys) {
+        this.noteElements.get(prev)?.classList.remove('is-active');
+      }
+      this.activeKeys.clear();
+      return;
+    }
+
     for (const prev of this.activeKeys) {
       if (!keys.has(prev)) {
         this.noteElements.get(prev)?.classList.remove('is-active');
@@ -185,6 +197,17 @@ export class FretboardView {
       }
     }
     this.activeKeys = new Set(keys);
+  }
+
+  destroy(): void {
+    this.cancelPendingScroll();
+  }
+
+  private cancelPendingScroll(): void {
+    if (this.scrollRafId !== null) {
+      window.cancelAnimationFrame(this.scrollRafId);
+      this.scrollRafId = null;
+    }
   }
 
   private updateVisibility(): void {
@@ -364,13 +387,18 @@ export class FretboardView {
       this.noteElements.set(pos.key, g);
     }
 
-    if (autoScroll && positions.length > 0 && this.scrollEl.scrollWidth > this.scrollEl.clientWidth) {
+    if (autoScroll && positions.length > 0) {
+      this.cancelPendingScroll();
       const focusFret = computeFocusFret(positions);
-      const rawFocusX = geom.fretCenterX(focusFret);
-      const focusX = this.mapX(rawFocusX);
+      const focusX = this.mapX(geom.fretCenterX(focusFret));
       const ratio = focusX / geom.viewWidth;
-      const targetLeft = Math.max(0, ratio * this.scrollEl.scrollWidth - this.scrollEl.clientWidth / 2);
-      this.scrollEl.scrollTo({ left: targetLeft, behavior: 'smooth' });
+      this.scrollRafId = window.requestAnimationFrame(() => {
+        this.scrollRafId = null;
+        const { scrollWidth, clientWidth } = this.scrollEl;
+        if (scrollWidth <= clientWidth) return;
+        const targetLeft = Math.max(0, ratio * scrollWidth - clientWidth / 2);
+        this.scrollEl.scrollTo({ left: targetLeft, behavior: 'smooth' });
+      });
     }
   }
 }

@@ -13,6 +13,7 @@ interface NavigatorWithWakeLock {
 export class WakeLockManager {
   private sentinel: WakeLockSentinelLike | null = null;
   private shouldHold = false;
+  private requesting = false;
   private readonly handleVisibility = () => {
     if (document.visibilityState === 'visible' && this.shouldHold && !this.sentinel) {
       void this.requestLock();
@@ -47,8 +48,10 @@ export class WakeLockManager {
   }
 
   private async requestLock(): Promise<void> {
+    if (this.requesting || this.sentinel) return;
     const nav = navigator as NavigatorWithWakeLock;
     if (!nav.wakeLock) return;
+    this.requesting = true;
     try {
       const sentinel = await nav.wakeLock.request('screen');
       if (!this.shouldHold) {
@@ -63,6 +66,8 @@ export class WakeLockManager {
       });
     } catch {
       // Wake Lock can be denied in background or battery saver mode
+    } finally {
+      this.requesting = false;
     }
   }
 }

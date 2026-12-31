@@ -1,6 +1,16 @@
 import type { PlaybackBarRange, WorkoutRecord } from '../types/models';
 import { escapeHtml, formatRelativeDate } from '../utils/formatters';
+import { clampWorkoutNumbers, type WorkoutNumericParams } from '../workouts/workoutEngine';
 import { OverlayController } from './overlayPanel';
+
+const NUMERIC_FIELDS = new Set<keyof WorkoutNumericParams>([
+  'startBar',
+  'endBar',
+  'startSpeed',
+  'targetSpeed',
+  'stepPercent',
+  'repeatsPerStep',
+]);
 
 export interface LoopWorkoutPanelState {
   tabId: string;
@@ -129,28 +139,9 @@ export class LoopWorkoutPanel {
   }
 
   private sanitizeDraft(): WorkoutFormDraft {
-    const maxBar = Math.max(1, this.state.barCount);
-    const startBar = Math.max(1, Math.min(maxBar, Math.round(this.draft.startBar) || 1));
-    const endBar = Math.max(startBar, Math.min(maxBar, Math.round(this.draft.endBar) || startBar));
-    const startSpeed = Math.max(10, Math.min(200, Math.round(this.draft.startSpeed) || 50));
-    const targetSpeed = Math.max(
-      startSpeed,
-      Math.min(250, Math.round(this.draft.targetSpeed) || 100)
-    );
-    const stepPercent = Math.max(1, Math.min(50, Math.round(this.draft.stepPercent) || 5));
-    const repeatsPerStep = Math.max(1, Math.min(50, Math.round(this.draft.repeatsPerStep) || 3));
-    const name = this.draft.name.trim() || `Treino ${startBar}–${endBar}`;
-
-    return {
-      ...this.draft,
-      name,
-      startBar,
-      endBar,
-      startSpeed,
-      targetSpeed,
-      stepPercent,
-      repeatsPerStep,
-    };
+    const nums = clampWorkoutNumbers(this.draft, Math.max(1, this.state.barCount));
+    const name = this.draft.name.trim() || `Treino ${nums.startBar}–${nums.endBar}`;
+    return { ...this.draft, name, ...nums };
   }
 
   private renderBody(): void {
@@ -403,15 +394,8 @@ export class LoopWorkoutPanel {
 
     if (field === 'name') {
       this.draft.name = input.value;
-    } else if (
-      field === 'startBar' ||
-      field === 'endBar' ||
-      field === 'startSpeed' ||
-      field === 'targetSpeed' ||
-      field === 'stepPercent' ||
-      field === 'repeatsPerStep'
-    ) {
-      this.draft[field] = Number(input.value);
+    } else if (NUMERIC_FIELDS.has(field as keyof WorkoutNumericParams)) {
+      this.draft[field as keyof WorkoutNumericParams] = Number(input.value);
     }
   };
 }

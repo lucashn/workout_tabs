@@ -29,7 +29,12 @@ import {
   getCustomSoundFont,
   saveCustomSoundFont,
 } from '../storage/soundfontStore';
-import { getDefaultPreferences, loadPreferences, savePreferences } from '../storage/preferences';
+import {
+  clampZoom,
+  getDefaultPreferences,
+  loadPreferences,
+  savePreferences,
+} from '../storage/preferences';
 import {
   hasShownLandscapeHint,
   isLandscapeOrientation,
@@ -39,6 +44,7 @@ import {
   unlockOrientation,
 } from '../utils/device';
 import { exportBackup, importBackup } from '../storage/backup';
+import { bindGlobalDragAndDrop, setupFileHandlingLaunchQueue } from '../utils/fileIntake';
 import { readFileAsArrayBuffer, readFileAsText } from '../utils/fileReader';
 import type { AlphaTabController } from '../player/alphaTabController';
 import { clampSpeedPercent, stepSpeedPercent } from '../player/speedUtils';
@@ -105,7 +111,7 @@ export class AppController {
   private currentStringCount = 0;
   private currentTrackHasFrets = false;
   private selectedRange: PlaybackBarRange | null = null;
-  private dragCounter = 0;
+  private tabLoadSeq = 0;
   private detachShortcuts: (() => void) | null = null;
   private detachDragDrop: (() => void) | null = null;
   private orientationLocked = false;
@@ -241,7 +247,6 @@ export class AppController {
 
     // Options drawer
     this.optionsDrawer = new OptionsDrawer(this.buildOptionsState(), {
-      onClose: () => {},
       onNotationProfileChange: (profile) =>
         this.updateOption(() => this.player?.setNotationProfile(profile)),
       onLayoutModeChange: (mode) =>
@@ -260,8 +265,7 @@ export class AppController {
       },
       onMasterVolumeChange: (volume) => {
         const applied = this.player?.getMixer().setMasterVolume(volume) ?? volume;
-        this.preferences = { ...this.preferences, masterVolume: applied };
-        savePreferences(this.preferences);
+        this.patchPreferences({ masterVolume: applied });
       },
       onTrackMuteToggle: (trackIndex) =>
         this.updateOption(() => this.player?.getMixer().toggleTrackMute(trackIndex)),
@@ -280,14 +284,12 @@ export class AppController {
         this.updateOption(() => this.setFretboardVisible(visible)),
       onFretboardLabelModeChange: (mode) =>
         this.updateOption(() => {
-          this.preferences = { ...this.preferences, fretboardLabelMode: mode };
-          savePreferences(this.preferences);
+          this.patchPreferences({ fretboardLabelMode: mode });
           this.syncFretboardOptions();
         }),
       onFretboardLeftHandedChange: (leftHanded) =>
         this.updateOption(() => {
-          this.preferences = { ...this.preferences, fretboardLeftHanded: leftHanded };
-          savePreferences(this.preferences);
+          this.patchPreferences({ fretboardLeftHanded: leftHanded });
           this.syncFretboardOptions();
         }),
       onThemeChange: (theme) => this.updateOption(() => this.setTheme(theme)),
@@ -336,7 +338,9 @@ export class AppController {
     this.playerView.setZoom(this.preferences.zoom);
     this.playerView.setDefaultZoomTooltip(getDefaultPreferences().zoom);
     this.syncFretboardOptions();
-    this.detachDragDrop = this.bindGlobalDragAndDrop();
+    this.detachDragDrop = bindGlobalDragAndDrop(this.dropOverlayEl, (file) =>
+      void this.openExternalFile(file)
+    );
     window.addEventListener('resize', this.handleOrientationChange);
     window.addEventListener('orientationchange', this.handleOrientationChange);
 
@@ -368,7 +372,7 @@ export class AppController {
     }
 
     await this.refreshHomeData(true);
-    this.setupFileHandlingLaunchQueue();
+    setupFileHandlingLaunchQueue((file) => void this.openExternalFile(file));
   }
 
   destroy(): void {
@@ -380,6 +384,7 @@ export class AppController {
       unlockOrientation();
       this.orientationLocked = false;
     }
+    this.homeView.destroy();
     this.playerView.destroy();
     this.optionsDrawer.destroy();
     this.loopWorkoutPanel.destroy();
@@ -387,6 +392,20 @@ export class AppController {
     this.wakeLock.destroy();
     this.player?.destroy();
     this.player = null;
+  }
+
+  private patchPreferences(patch: Partial<DevicePreferences>): void {
+    this.preferences = { ...this.preferences, ...patch };
+    savePreferences(this.preferences);
+  }
+
+  private async runSafe(errorPrefix: string, task: () => Promise<void>, durationMs = 5000): Promise<void> {
+    try {
+      await task();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      showToast(`${errorPrefix}: ${message}`, 'error', durationMs);
+    }
   }
 
   private createHiddenFileInput(accept: string, onFile: (file: File) => void): HTMLInputElement {
@@ -499,6 +518,7 @@ export class AppController {
   }
 
   private showHome(): void {
+    this.tabLoadSeq += 1;
     this.workoutEngine.exit();
     this.player?.stop();
     void this.wakeLock.release();
@@ -537,7 +557,7 @@ export class AppController {
   }
 
   async openExternalFile(file: File): Promise<void> {
-    try {
+    await this.runSafe(`Não foi possível abrir "${file.name}"`, async () => {
       const data = await readFileAsArrayBuffer(file);
       const format = isAlphaTexFile(file.name) ? 'alphatex' : 'binary';
       const saved = await saveTab({
@@ -551,14 +571,11 @@ export class AppController {
         barCount: 0,
       });
       await this.loadTabRecord(saved);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      showToast(`Não foi possível abrir "${file.name}": ${message}`, 'error', 5000);
-    }
+    });
   }
 
   private async openBuiltInTab(sample: BuiltInTabDefinition): Promise<void> {
-    try {
+    await this.runSafe('Não foi possível abrir o exemplo', async () => {
       const data = encodeAlphaTex(sample.alphaTex);
       const saved = await saveTab({
         fileName: sample.fileName,
@@ -572,14 +589,11 @@ export class AppController {
         isBuiltIn: true,
       });
       await this.loadTabRecord(saved);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      showToast(`Não foi possível abrir o exemplo: ${message}`, 'error', 5000);
-    }
+    });
   }
 
   private async openTabById(tabId: string): Promise<void> {
-    try {
+    await this.runSafe('Erro ao abrir tablatura', async () => {
       const record = await getTabById(tabId);
       if (!record) {
         showToast('Tablatura não encontrada no armazenamento local.', 'error');
@@ -588,30 +602,25 @@ export class AppController {
       }
       await touchTab(tabId);
       await this.loadTabRecord(record);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      showToast(`Erro ao abrir tablatura: ${message}`, 'error', 5000);
-    }
+    });
   }
 
   private async openAndStartWorkout(workout: WorkoutRecord): Promise<void> {
-    try {
+    await this.runSafe('Erro ao iniciar workout', async () => {
       const record = await getTabById(workout.tabId);
       if (!record) {
         showToast('A tablatura vinculada a este workout não está disponível.', 'error');
         return;
       }
       const loaded = await this.loadTabRecord(record);
-      if (loaded) {
+      if (loaded && this.activeView === 'player') {
         this.workoutEngine.start(workout);
       }
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      showToast(`Erro ao iniciar workout: ${message}`, 'error', 5000);
-    }
+    });
   }
 
   private async loadTabRecord(record: TabRecord): Promise<boolean> {
+    const seq = ++this.tabLoadSeq;
     this.workoutEngine.exit();
     this.activeTab = record;
     this.selectedRange = null;
@@ -624,11 +633,17 @@ export class AppController {
 
     try {
       const player = await this.ensurePlayer();
+      if (seq !== this.tabLoadSeq || this.activeView !== 'player') {
+        return false;
+      }
       await player.loadTab(record);
+      if (seq !== this.tabLoadSeq || this.activeView !== 'player') {
+        return false;
+      }
       this.playerView.setLoading(false);
       return true;
     } catch (err) {
-      if (isLoadCancelledError(err)) {
+      if (isLoadCancelledError(err) || seq !== this.tabLoadSeq) {
         return false;
       }
       this.playerView.setLoading(false);
@@ -638,7 +653,7 @@ export class AppController {
     }
   }
 
-  private async handleScoreLoaded(score: alphaTab.model.Score): Promise<void> {
+  private handleScoreLoaded(score: alphaTab.model.Score): void {
     const player = this.player;
     if (!player) return;
 
@@ -647,17 +662,24 @@ export class AppController {
     const title = score.title || this.activeTab?.title || 'Sem título';
     const artist = score.artist || this.activeTab?.artist || '';
     const album = score.album || this.activeTab?.album || '';
+    const tabId = this.activeTab?.id;
 
     if (this.activeTab) {
       this.activeTab = { ...this.activeTab, title, artist, album, tracks, barCount };
-      await updateTabMetadata(this.activeTab.id, { title, artist, album, tracks, barCount });
     }
 
+    // Update UI synchronously before best-effort metadata persistence
     this.playerView.setScoreInfo(title, artist, tracks, 0);
     this.playerView.setBarPosition(1, barCount);
     this.playerView.setSoundFontStatus(player.isSoundFontReady(), this.customSoundFontName);
     this.playerView.setMetronome(player.getMixer().isMetronomeEnabled());
     this.syncFretboardToTrack();
+
+    if (tabId) {
+      void updateTabMetadata(tabId, { title, artist, album, tracks, barCount }).catch(() => {
+        // ignore metadata persistence error in private mode / quota limits
+      });
+    }
   }
 
   private handleTrackSelected(trackIndex: number): void {
@@ -712,6 +734,10 @@ export class AppController {
       this.workoutEngine.resume();
       return;
     }
+    if (ws.status === 'completed') {
+      this.workoutEngine.restart();
+      return;
+    }
     this.player?.playPause();
   }
 
@@ -728,8 +754,16 @@ export class AppController {
       this.workoutEngine.repeatStep();
       return;
     }
-    const targetBar = this.selectedRange ? this.selectedRange.startBar : 1;
+    this.goToBar(this.selectedRange ? this.selectedRange.startBar : 1);
+  }
+
+  private navigateBar(delta: number): void {
+    this.goToBar(this.currentBar + delta);
+  }
+
+  private goToBar(barNumber: number): void {
     const total = Math.max(1, this.player?.getBarCount() ?? 1);
+    const targetBar = Math.max(1, Math.min(total, barNumber));
     this.currentBar = targetBar;
     this.currentBarIndex = targetBar - 1;
     this.player?.seekToBar(targetBar);
@@ -737,17 +771,6 @@ export class AppController {
       this.playerView.scrollViewport.scrollLeft = 0;
     }
     this.playerView.setBarPosition(targetBar, total);
-    this.refreshFretboardBar(this.currentBarIndex);
-    this.playerView.fretboard.setActiveKeys(new Set());
-  }
-
-  private navigateBar(delta: number): void {
-    const total = Math.max(1, this.player?.getBarCount() ?? 1);
-    const next = Math.max(1, Math.min(total, this.currentBar + delta));
-    this.currentBar = next;
-    this.currentBarIndex = next - 1;
-    this.player?.seekToBar(next);
-    this.playerView.setBarPosition(next, total);
     this.refreshFretboardBar(this.currentBarIndex);
     this.playerView.fretboard.setActiveKeys(new Set());
   }
@@ -795,15 +818,13 @@ export class AppController {
   }
 
   private setZoom(scale: number): void {
-    const applied = this.player ? this.player.setZoom(scale) : scale;
-    this.preferences = { ...this.preferences, zoom: applied };
-    savePreferences(this.preferences);
+    const applied = this.player ? this.player.setZoom(scale) : clampZoom(scale);
+    this.patchPreferences({ zoom: applied });
     this.playerView.setZoom(applied);
   }
 
   private setFretboardVisible(visible: boolean): void {
-    this.preferences = { ...this.preferences, fretboardVisible: visible };
-    savePreferences(this.preferences);
+    this.patchPreferences({ fretboardVisible: visible });
     this.syncFretboardOptions();
     this.playerView.setFretboardToggleState(visible, this.currentTrackHasFrets);
     if (visible && this.currentTrackHasFrets) {
@@ -820,8 +841,7 @@ export class AppController {
   }
 
   private setTheme(theme: 'dark' | 'light'): void {
-    this.preferences = { ...this.preferences, theme };
-    savePreferences(this.preferences);
+    this.patchPreferences({ theme });
     this.applyThemeAttribute(theme);
     this.player?.setTheme(theme);
     void this.refreshHomeData();
@@ -873,7 +893,7 @@ export class AppController {
       id: existing?.id ?? generateId(),
       tabId: this.activeTab?.id ?? '',
       name: draft.name,
-      trackIndex: this.player?.getSelectedTrackIndex() ?? 0,
+      trackIndex: existing?.trackIndex ?? this.player?.getSelectedTrackIndex() ?? 0,
       startBar: draft.startBar,
       endBar: draft.endBar,
       startSpeed: draft.startSpeed,
@@ -925,7 +945,7 @@ export class AppController {
   }
 
   private async handleImportSoundFont(file: File): Promise<void> {
-    try {
+    await this.runSafe('Erro ao importar SoundFont', async () => {
       const data = await readFileAsArrayBuffer(file);
       await saveCustomSoundFont(file.name, data);
       this.customSoundFontName = file.name;
@@ -938,10 +958,7 @@ export class AppController {
       this.playerView.setSoundFontStatus(false, file.name);
       this.optionsDrawer.update(this.buildOptionsState());
       showToast(`SoundFont "${file.name}" importado e salvo offline!`, 'success');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      showToast(`Erro ao importar SoundFont: ${msg}`, 'error');
-    }
+    });
   }
 
   private async handleResetSoundFont(): Promise<void> {
@@ -955,7 +972,7 @@ export class AppController {
   }
 
   private async handleExportBackup(): Promise<void> {
-    try {
+    await this.runSafe('Erro ao exportar backup', async () => {
       const payload = await exportBackup();
       const json = JSON.stringify(payload);
       const blob = new Blob([json], { type: 'application/json' });
@@ -965,19 +982,16 @@ export class AppController {
       a.href = url;
       a.download = `workout-tabs-backup-${stamp}.json`;
       a.click();
-      URL.revokeObjectURL(url);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       showToast(
         `Backup exportado: ${payload.workouts.length} workout(s) e ${payload.tabs.length} tablatura(s).`,
         'success'
       );
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      showToast(`Erro ao exportar backup: ${msg}`, 'error');
-    }
+    });
   }
 
   private async handleImportBackupFile(file: File): Promise<void> {
-    try {
+    await this.runSafe('Erro ao importar backup', async () => {
       const text = await readFileAsText(file);
       const result = await importBackup(text);
       await this.refreshHomeData(true);
@@ -986,66 +1000,6 @@ export class AppController {
         `Backup importado: ${result.importedWorkouts} workout(s) e ${result.importedTabs} tablatura(s).`,
         'success'
       );
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      showToast(`Erro ao importar backup: ${msg}`, 'error', 5000);
-    }
-  }
-
-  private bindGlobalDragAndDrop(): () => void {
-    const onDragEnter = (e: DragEvent) => {
-      if (!e.dataTransfer?.types.includes('Files')) return;
-      e.preventDefault();
-      this.dragCounter += 1;
-      this.dropOverlayEl.classList.remove('hidden');
-    };
-    const onDragOver = (e: DragEvent) => {
-      if (!e.dataTransfer?.types.includes('Files')) return;
-      e.preventDefault();
-    };
-    const onDragLeave = () => {
-      this.dragCounter = Math.max(0, this.dragCounter - 1);
-      if (this.dragCounter === 0) {
-        this.dropOverlayEl.classList.add('hidden');
-      }
-    };
-    const onDrop = (e: DragEvent) => {
-      e.preventDefault();
-      this.dragCounter = 0;
-      this.dropOverlayEl.classList.add('hidden');
-      const file = e.dataTransfer?.files?.[0];
-      if (file) {
-        void this.openExternalFile(file);
-      }
-    };
-
-    window.addEventListener('dragenter', onDragEnter);
-    window.addEventListener('dragover', onDragOver);
-    window.addEventListener('dragleave', onDragLeave);
-    window.addEventListener('drop', onDrop);
-
-    return () => {
-      window.removeEventListener('dragenter', onDragEnter);
-      window.removeEventListener('dragover', onDragOver);
-      window.removeEventListener('dragleave', onDragLeave);
-      window.removeEventListener('drop', onDrop);
-    };
-  }
-
-  private setupFileHandlingLaunchQueue(): void {
-    const win = window as unknown as {
-      launchQueue?: {
-        setConsumer: (
-          consumer: (params: { files?: Array<{ getFile: () => Promise<File> }> }) => void
-        ) => void;
-      };
-    };
-    if (!win.launchQueue) return;
-
-    win.launchQueue.setConsumer((launchParams) => {
-      const firstHandle = launchParams.files?.[0];
-      if (!firstHandle) return;
-      void firstHandle.getFile().then((file) => this.openExternalFile(file));
     });
   }
 }

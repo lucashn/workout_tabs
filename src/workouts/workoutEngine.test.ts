@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { WorkoutRecord } from '../types/models';
 import {
   buildSpeedSteps,
+  clampWorkoutNumbers,
   WorkoutEngine,
   type WorkoutPlayerAdapter,
   type WorkoutRuntimeState,
@@ -51,6 +52,40 @@ describe('buildSpeedSteps', () => {
     ]);
     expect(buildSpeedSteps(80, 95, 10)).toEqual([80, 90, 95]);
     expect(buildSpeedSteps(100, 100, 5)).toEqual([100]);
+  });
+});
+
+describe('clampWorkoutNumbers', () => {
+  it('clamps bounds and enforces endBar >= startBar and targetSpeed >= startSpeed', () => {
+    expect(
+      clampWorkoutNumbers(
+        {
+          startBar: 12,
+          endBar: 3,
+          startSpeed: 120,
+          targetSpeed: 80,
+          stepPercent: 99,
+          repeatsPerStep: 0,
+        },
+        8
+      )
+    ).toEqual({
+      startBar: 8,
+      endBar: 8,
+      startSpeed: 120,
+      targetSpeed: 120,
+      stepPercent: 50,
+      repeatsPerStep: 3,
+    });
+
+    expect(clampWorkoutNumbers({}, 16)).toEqual({
+      startBar: 1,
+      endBar: 1,
+      startSpeed: 50,
+      targetSpeed: 100,
+      stepPercent: 5,
+      repeatsPerStep: 3,
+    });
   });
 });
 
