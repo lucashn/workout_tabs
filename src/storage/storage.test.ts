@@ -1,8 +1,8 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { resetDbConnection } from './db';
+import { idbGet, resetDbConnection } from './db';
 import { generateId, sha256Hex, sha256HexFallback } from './hash';
-import { getTabById, listRecentTabs, removeFromRecents, saveTab } from './tabRepository';
+import { getTabById, listAllTabMetadata, listRecentTabs, removeFromRecents, saveTab } from './tabRepository';
 import { deleteWorkout, listWorkouts, markWorkoutPracticed, saveWorkout } from './workoutRepository';
 import { exportBackup, importBackup } from './backup';
 
@@ -149,5 +149,103 @@ describe('storage layer', () => {
     const restoredWorkouts = await listWorkouts();
     expect(restoredWorkouts).toHaveLength(1);
     expect(restoredWorkouts[0].lastPracticedAt).toBe(12345);
+  });
+
+  it('migrates v1 IndexedDB tabs containing inline binary data to v2 tabBlobs store', async () => {
+    const legacyData = makeBytes('legacy-v1-tab-binary');
+
+    // Create a v1 database manually with inline `data` inside `tabs`
+    await new Promise<void>((resolve, reject) => {
+      const req = indexedDB.open('workout-tabs-db', 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        db.createObjectStore('tabs', { keyPath: 'id' });
+        const workouts = db.createObjectStore('workouts', { keyPath: 'id' });
+        workouts.createIndex('byTabId', 'tabId', { unique: false });
+        db.createObjectStore('assets', { keyPath: 'key' });
+      };
+      req.onsuccess = () => {
+        const db = req.result;
+        const tx = db.transaction('tabs', 'readwrite');
+        tx.objectStore('tabs').put({
+          id: 'legacy-hash',
+          fileName: 'old.gp5',
+          format: 'binary',
+          title: 'Old Song',
+          artist: 'Old Band',
+          album: '',
+          tracks: [{ index: 0, name: 'Guitar', isPercussion: false, stringCount: 6 }],
+          barCount: 4,
+          data: legacyData,
+          inRecents: true,
+          lastOpenedAt: 1000,
+          createdAt: 1000,
+        });
+        tx.oncomplete = () => {
+          db.close();
+          resolve();
+        };
+        tx.onerror = () => reject(tx.error);
+      };
+      req.onerror = () => reject(req.error);
+    });
+
+    // Opening via repositories triggers v1 -> v2 migration
+    const metas = await listAllTabMetadata();
+    expect(metas).toHaveLength(1);
+    expect(metas[0].title).toBe('Old Song');
+    expect((metas[0] as unknown as { data?: unknown }).data).toBeUndefined();
+
+    const blob = await idbGet<{ id: string; data: ArrayBuffer }>('tabBlobs', 'legacy-hash');
+    expect(blob).toBeDefined();
+    expect(new TextDecoder().decode(new Uint8Array(blob!.data))).toBe('legacy-v1-tab-binary');
+
+    const fullTab = await getTabById('legacy-hash');
+    expect(fullTab).toBeDefined();
+    expect(new TextDecoder().decode(new Uint8Array(fullTab!.data))).toBe('legacy-v1-tab-binary');
+  });
+
+  it('rejects corrupted backup payloads atomically without partial writes', async () => {
+    const validBase64 = btoa('good-bytes');
+    const badBackup = JSON.stringify({
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      tabs: [
+        {
+          id: 'tab-good',
+          fileName: 'good.tex',
+          format: 'alphatex',
+          title: 'Good',
+          artist: '',
+          album: '',
+          tracks: [],
+          barCount: 1,
+          inRecents: true,
+          lastOpenedAt: 1,
+          createdAt: 1,
+          dataBase64: validBase64,
+        },
+        {
+          id: 'tab-bad',
+          fileName: 'bad.tex',
+          format: 'alphatex',
+          title: 'Bad',
+          dataBase64: '!!!NOT_BASE64!!!',
+        },
+      ],
+      workouts: [
+        {
+          id: 'wk-should-not-write',
+          tabId: 'tab-good',
+          name: 'Should Not Exist',
+        },
+      ],
+    });
+
+    await expect(importBackup(badBackup)).rejects.toThrow();
+    expect(await listAllTabMetadata()).toHaveLength(0);
+    expect(await listWorkouts()).toHaveLength(0);
+
+    await expect(importBackup('{not-json')).rejects.toThrow();
   });
 });

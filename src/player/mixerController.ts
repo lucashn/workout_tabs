@@ -1,5 +1,6 @@
 import type * as alphaTab from '@coderline/alphatab';
 import type { TrackMixerState } from '../types/models';
+import { clampMasterVolume } from '../storage/preferences';
 
 export class MixerController {
   private readonly getApi: () => alphaTab.AlphaTabApi | null;
@@ -102,7 +103,7 @@ export class MixerController {
   }
 
   setMasterVolume(volume: number): number {
-    const clamped = Math.round(Math.max(0, Math.min(3.0, volume)) * 10) / 10;
+    const clamped = clampMasterVolume(volume);
     this.masterVolume = clamped;
     const api = this.getApi();
     if (api) {

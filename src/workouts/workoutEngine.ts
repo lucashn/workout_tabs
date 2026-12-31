@@ -75,6 +75,7 @@ export class WorkoutEngine {
   private startTick = 0;
   private endTick = 0;
   private handlingFinish = false;
+  private stoppedAtStepStart = false;
 
   constructor(adapter: WorkoutPlayerAdapter, callbacks: WorkoutEngineCallbacks = {}) {
     this.adapter = adapter;
@@ -87,8 +88,8 @@ export class WorkoutEngine {
 
   start(workout: WorkoutRecord): void {
     this.steps = buildSpeedSteps(workout.startSpeed, workout.targetSpeed, workout.stepPercent);
-    this.stepIndex = 0;
     this.handlingFinish = false;
+    this.stoppedAtStepStart = false;
 
     this.adapter.setTrack(workout.trackIndex);
     const range = this.adapter.setBarRange(workout.startBar, workout.endBar);
@@ -97,20 +98,15 @@ export class WorkoutEngine {
     this.adapter.setMetronome(workout.metronomeEnabled);
     this.adapter.setTrackMute(workout.trackIndex, workout.muteSelectedTrack);
 
-    const speed = this.steps[0];
-    this.updateState({
+    this.state = {
+      ...IDLE_STATE,
       status: 'playing',
       workout,
-      currentSpeed: speed,
-      nextSpeed: this.steps[1] ?? null,
-      currentRepeat: 1,
       repeatsPerStep: Math.max(1, Math.round(workout.repeatsPerStep)),
-      completedSteps: 0,
       totalSteps: this.steps.length,
-      isCountingIn: true,
-    });
+    };
 
-    this.beginCurrentStepPlayback(true);
+    this.enterStep(0);
     this.callbacks.onPracticed?.(workout.id);
   }
 
@@ -120,8 +116,26 @@ export class WorkoutEngine {
     this.updateState({ status: 'paused', isCountingIn: false });
   }
 
+  stop(): void {
+    if (this.state.status !== 'playing' && this.state.status !== 'paused') return;
+    this.adapter.stop();
+    this.adapter.seekToTick(this.startTick);
+    this.stoppedAtStepStart = true;
+    this.updateState({
+      status: 'paused',
+      currentRepeat: 1,
+      isCountingIn: false,
+    });
+  }
+
   resume(): void {
     if (this.state.status !== 'paused' || !this.state.workout) return;
+    if (this.stoppedAtStepStart) {
+      this.stoppedAtStepStart = false;
+      this.updateState({ status: 'playing', isCountingIn: true });
+      this.beginCurrentStepPlayback(true);
+      return;
+    }
     this.updateState({ status: 'playing' });
     this.adapter.play();
   }
@@ -174,19 +188,7 @@ export class WorkoutEngine {
       }
 
       // Advance to the next speed step with a mandatory 1-bar count-in at the new BPM
-      this.stepIndex += 1;
-      const nextSpeed = this.steps[this.stepIndex];
-
-      this.updateState({
-        status: 'playing',
-        currentSpeed: nextSpeed,
-        nextSpeed: this.steps[this.stepIndex + 1] ?? null,
-        currentRepeat: 1,
-        completedSteps: this.stepIndex,
-        isCountingIn: true,
-      });
-
-      this.beginCurrentStepPlayback(true);
+      this.enterStep(this.stepIndex + 1);
     } finally {
       this.handlingFinish = false;
     }
@@ -194,42 +196,17 @@ export class WorkoutEngine {
 
   repeatStep(): void {
     if (!this.state.workout || this.state.status === 'idle') return;
-    this.updateState({
-      status: 'playing',
-      currentRepeat: 1,
-      isCountingIn: true,
-    });
-    this.beginCurrentStepPlayback(true);
+    this.enterStep(this.stepIndex);
   }
 
   previousStep(): void {
     if (!this.state.workout || this.state.status === 'idle') return;
-    this.stepIndex = Math.max(0, this.stepIndex - 1);
-    const speed = this.steps[this.stepIndex];
-    this.updateState({
-      status: 'playing',
-      currentSpeed: speed,
-      nextSpeed: this.steps[this.stepIndex + 1] ?? null,
-      currentRepeat: 1,
-      completedSteps: this.stepIndex,
-      isCountingIn: true,
-    });
-    this.beginCurrentStepPlayback(true);
+    this.enterStep(this.stepIndex - 1);
   }
 
   nextStep(): void {
     if (!this.state.workout || this.state.status === 'idle') return;
-    this.stepIndex = Math.min(this.steps.length - 1, this.stepIndex + 1);
-    const speed = this.steps[this.stepIndex];
-    this.updateState({
-      status: 'playing',
-      currentSpeed: speed,
-      nextSpeed: this.steps[this.stepIndex + 1] ?? null,
-      currentRepeat: 1,
-      completedSteps: this.stepIndex,
-      isCountingIn: true,
-    });
-    this.beginCurrentStepPlayback(true);
+    this.enterStep(this.stepIndex + 1);
   }
 
   restart(): void {
@@ -248,8 +225,24 @@ export class WorkoutEngine {
     }
     this.steps = [];
     this.stepIndex = 0;
+    this.stoppedAtStepStart = false;
     this.state = { ...IDLE_STATE };
     this.callbacks.onStateChange?.(this.getState());
+  }
+
+  private enterStep(index: number): void {
+    this.stepIndex = Math.max(0, Math.min(this.steps.length - 1, index));
+    this.stoppedAtStepStart = false;
+    const speed = this.steps[this.stepIndex];
+    this.updateState({
+      status: 'playing',
+      currentSpeed: speed,
+      nextSpeed: this.steps[this.stepIndex + 1] ?? null,
+      currentRepeat: 1,
+      completedSteps: this.stepIndex,
+      isCountingIn: true,
+    });
+    this.beginCurrentStepPlayback(true);
   }
 
   private beginCurrentStepPlayback(withCountIn: boolean): void {

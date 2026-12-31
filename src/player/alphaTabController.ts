@@ -10,6 +10,13 @@ import { applyAlphaTabTheme } from './themeColors';
 import { MixerController } from './mixerController';
 import { clampZoom } from '../storage/preferences';
 
+export class LoadCancelledError extends Error {
+  constructor() {
+    super('Carregamento substituído por outra tablatura.');
+    this.name = 'LoadCancelledError';
+  }
+}
+
 export interface AlphaTabControllerEvents {
   onScoreLoaded?: (score: alphaTab.model.Score) => void;
   onSoundFontLoaded?: () => void;
@@ -44,13 +51,21 @@ export class AlphaTabController {
   private lyrics = false;
   private transposeSemitones = 0;
   private soundFontReady = false;
-  private isPlaying = false;
   private pendingCustomSoundFont: ArrayBuffer | null = null;
   private pendingLoadedScore: alphaTab.model.Score | null = null;
   private resolvePendingScore: ((score: alphaTab.model.Score) => void) | null = null;
   private rejectPendingScore: ((err: Error) => void) | null = null;
+  private loadToken = 0;
+  private pendingLoadToken = 0;
+  private resizeTimer: number | null = null;
   private readonly handleResize = (): void => {
-    this.syncScrollOffset();
+    if (this.resizeTimer !== null) {
+      window.clearTimeout(this.resizeTimer);
+    }
+    this.resizeTimer = window.setTimeout(() => {
+      this.resizeTimer = null;
+      this.syncScrollOffset();
+    }, 120);
   };
 
   constructor(
@@ -109,10 +124,6 @@ export class AlphaTabController {
     return this.soundFontReady;
   }
 
-  getIsPlaying(): boolean {
-    return this.isPlaying;
-  }
-
   getIsLooping(): boolean {
     return this.api?.isLooping ?? false;
   }
@@ -165,13 +176,17 @@ export class AlphaTabController {
       this.selectedTrackIndex = 0;
       this.mixer.resetForScore(score.tracks);
       this.events.onScoreLoaded?.(score);
-      if (this.resolvePendingScore) {
+      if (this.resolvePendingScore && this.pendingLoadToken === this.loadToken) {
         this.pendingLoadedScore = score;
       }
     });
 
     api.postRenderFinished.on(() => {
-      if (this.resolvePendingScore && this.pendingLoadedScore) {
+      if (
+        this.resolvePendingScore &&
+        this.pendingLoadedScore &&
+        this.pendingLoadToken === this.loadToken
+      ) {
         const res = this.resolvePendingScore;
         const score = this.pendingLoadedScore;
         this.resolvePendingScore = null;
@@ -192,8 +207,8 @@ export class AlphaTabController {
     });
 
     api.playerStateChanged.on((args) => {
-      this.isPlaying = args.state === alphaTab.synth.PlayerState.Playing;
-      this.events.onPlayerStateChanged?.(this.isPlaying);
+      const playing = args.state === alphaTab.synth.PlayerState.Playing;
+      this.events.onPlayerStateChanged?.(playing);
     });
 
     api.playedBeatChanged.on((beat) => {
@@ -235,7 +250,9 @@ export class AlphaTabController {
     });
 
     if (this.pendingCustomSoundFont) {
-      api.loadSoundFont(new Uint8Array(this.pendingCustomSoundFont), false);
+      const data = this.pendingCustomSoundFont;
+      this.pendingCustomSoundFont = null;
+      api.loadSoundFont(new Uint8Array(data), false);
     }
 
     window.addEventListener('resize', this.handleResize);
@@ -245,6 +262,17 @@ export class AlphaTabController {
     this.init();
     const api = this.api;
     if (!api) throw new Error('AlphaTab não inicializado.');
+
+    if (this.rejectPendingScore) {
+      const prevReject = this.rejectPendingScore;
+      this.resolvePendingScore = null;
+      this.rejectPendingScore = null;
+      this.pendingLoadedScore = null;
+      prevReject(new LoadCancelledError());
+    }
+
+    const token = ++this.loadToken;
+    this.pendingLoadToken = token;
 
     api.stop();
     api.playbackRange = null;
@@ -274,10 +302,12 @@ export class AlphaTabController {
   }
 
   loadCustomSoundFont(data: ArrayBuffer): void {
-    this.pendingCustomSoundFont = data;
     this.soundFontReady = false;
     if (this.api) {
+      this.pendingCustomSoundFont = null;
       this.api.loadSoundFont(new Uint8Array(data), false);
+    } else {
+      this.pendingCustomSoundFont = data;
     }
   }
 
@@ -405,12 +435,19 @@ export class AlphaTabController {
   getBarNumberFromTick(tick: number): number {
     if (!this.currentScore || this.currentScore.masterBars.length === 0) return 1;
     const bars = this.currentScore.masterBars;
-    for (let i = bars.length - 1; i >= 0; i--) {
-      if (tick >= bars[i].start) {
-        return i + 1;
+    let lo = 0;
+    let hi = bars.length - 1;
+    let ans = 0;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      if (bars[mid].start <= tick) {
+        ans = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
       }
     }
-    return 1;
+    return ans + 1;
   }
 
   seekToBar(barNumber: number): void {
@@ -464,6 +501,17 @@ export class AlphaTabController {
 
   destroy(): void {
     window.removeEventListener('resize', this.handleResize);
+    if (this.resizeTimer !== null) {
+      window.clearTimeout(this.resizeTimer);
+      this.resizeTimer = null;
+    }
+    if (this.rejectPendingScore) {
+      const prevReject = this.rejectPendingScore;
+      this.resolvePendingScore = null;
+      this.rejectPendingScore = null;
+      this.pendingLoadedScore = null;
+      prevReject(new LoadCancelledError());
+    }
     this.api?.destroy();
     this.api = null;
   }

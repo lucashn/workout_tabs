@@ -1,5 +1,12 @@
-import { idbGet, idbGetAll, idbPut } from './db';
-import type { BackupPayload, BackupTabEntry, TabRecord, WorkoutRecord } from '../types/models';
+import { idbGetAll, runTx } from './db';
+import { getTabById, type TabBlobRecord } from './tabRepository';
+import type {
+  BackupPayload,
+  BackupTabEntry,
+  TabMetadata,
+  TrackSummary,
+  WorkoutRecord,
+} from '../types/models';
 
 const CHUNK_SIZE = 0x8000;
 
@@ -22,13 +29,101 @@ export function base64ToArrayBuffer(base64: string): ArrayBuffer {
   return bytes.buffer;
 }
 
+function asFiniteNumber(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function normalizeTracks(value: unknown): TrackSummary[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === 'object'))
+    .map((t, idx) => ({
+      index: asFiniteNumber(t.index, idx),
+      name: typeof t.name === 'string' && t.name.trim() ? t.name : `Trilha ${idx + 1}`,
+      isPercussion: Boolean(t.isPercussion),
+      stringCount: Math.max(0, Math.round(asFiniteNumber(t.stringCount, 0))),
+    }));
+}
+
+function normalizeTabEntry(raw: unknown): { meta: TabMetadata; blob: TabBlobRecord } {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('Entrada de tablatura inválida no backup.');
+  }
+  const entry = raw as Partial<BackupTabEntry>;
+  if (typeof entry.id !== 'string' || !entry.id || typeof entry.dataBase64 !== 'string') {
+    throw new Error('Tablatura no backup está sem id ou conteúdo binário válido.');
+  }
+
+  let data: ArrayBuffer;
+  try {
+    data = base64ToArrayBuffer(entry.dataBase64);
+  } catch {
+    throw new Error(`Conteúdo Base64 corrompido na tablatura "${entry.title || entry.id}".`);
+  }
+
+  const now = Date.now();
+  const fileName = typeof entry.fileName === 'string' && entry.fileName ? entry.fileName : `${entry.id}.gp`;
+  const meta: TabMetadata = {
+    id: entry.id,
+    fileName,
+    format: entry.format === 'alphatex' ? 'alphatex' : 'binary',
+    title: typeof entry.title === 'string' && entry.title ? entry.title : fileName.replace(/\.[^.]+$/, ''),
+    artist: typeof entry.artist === 'string' ? entry.artist : '',
+    album: typeof entry.album === 'string' ? entry.album : '',
+    tracks: normalizeTracks(entry.tracks),
+    barCount: Math.max(0, Math.round(asFiniteNumber(entry.barCount, 0))),
+    inRecents: Boolean(entry.inRecents),
+    lastOpenedAt: asFiniteNumber(entry.lastOpenedAt, now),
+    createdAt: asFiniteNumber(entry.createdAt, now),
+    isBuiltIn: typeof entry.isBuiltIn === 'boolean' ? entry.isBuiltIn : undefined,
+  };
+
+  return { meta, blob: { id: entry.id, data } };
+}
+
+function normalizeWorkout(raw: unknown): WorkoutRecord {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('Entrada de workout inválida no backup.');
+  }
+  const w = raw as Partial<WorkoutRecord>;
+  if (typeof w.id !== 'string' || !w.id || typeof w.tabId !== 'string' || !w.tabId) {
+    throw new Error('Workout no backup está sem id ou referência de tablatura.');
+  }
+
+  const now = Date.now();
+  const startBar = Math.max(1, Math.round(asFiniteNumber(w.startBar, 1)));
+  const endBar = Math.max(startBar, Math.round(asFiniteNumber(w.endBar, startBar)));
+  const startSpeed = Math.max(10, Math.min(200, Math.round(asFiniteNumber(w.startSpeed, 50))));
+  const targetSpeed = Math.max(startSpeed, Math.min(250, Math.round(asFiniteNumber(w.targetSpeed, 100))));
+
+  return {
+    id: w.id,
+    tabId: w.tabId,
+    name: typeof w.name === 'string' && w.name.trim() ? w.name : `Treino ${startBar}–${endBar}`,
+    trackIndex: Math.max(0, Math.round(asFiniteNumber(w.trackIndex, 0))),
+    startBar,
+    endBar,
+    startSpeed,
+    targetSpeed,
+    stepPercent: Math.max(1, Math.min(50, Math.round(asFiniteNumber(w.stepPercent, 5)))),
+    repeatsPerStep: Math.max(1, Math.min(50, Math.round(asFiniteNumber(w.repeatsPerStep, 3)))),
+    metronomeEnabled: typeof w.metronomeEnabled === 'boolean' ? w.metronomeEnabled : true,
+    muteSelectedTrack: Boolean(w.muteSelectedTrack),
+    lastPracticedAt: typeof w.lastPracticedAt === 'number' && Number.isFinite(w.lastPracticedAt)
+      ? w.lastPracticedAt
+      : null,
+    createdAt: asFiniteNumber(w.createdAt, now),
+    updatedAt: asFiniteNumber(w.updatedAt, now),
+  };
+}
+
 export async function exportBackup(): Promise<BackupPayload> {
   const workouts = await idbGetAll<WorkoutRecord>('workouts');
   const linkedTabIds = new Set(workouts.map((w) => w.tabId));
 
   const tabs: BackupTabEntry[] = [];
   for (const tabId of linkedTabIds) {
-    const tab = await idbGet<TabRecord>('tabs', tabId);
+    const tab = await getTabById(tabId);
     if (!tab) continue;
     const { data, ...meta } = tab;
     tabs.push({
@@ -64,30 +159,35 @@ export async function importBackup(
     throw new Error('Formato de backup não suportado (esperado version: 1).');
   }
 
-  let importedTabs = 0;
-  for (const entry of payload.tabs) {
-    if (!entry || typeof entry.id !== 'string' || typeof entry.dataBase64 !== 'string') {
-      continue;
-    }
-    const existing = await idbGet<TabRecord>('tabs', entry.id);
-    const { dataBase64, ...meta } = entry;
-    const record: TabRecord = {
-      ...meta,
-      data: base64ToArrayBuffer(dataBase64),
-      inRecents: existing ? existing.inRecents : meta.inRecents,
-    };
-    await idbPut('tabs', record);
-    importedTabs++;
-  }
+  // Validate and decode everything BEFORE opening a write transaction (atomic import)
+  const normalizedTabs = payload.tabs.map(normalizeTabEntry);
+  const normalizedWorkouts = payload.workouts.map(normalizeWorkout);
 
-  let importedWorkouts = 0;
-  for (const workout of payload.workouts) {
-    if (!workout || typeof workout.id !== 'string' || typeof workout.tabId !== 'string') {
-      continue;
-    }
-    await idbPut('workouts', workout);
-    importedWorkouts++;
-  }
+  const existingMeta = await idbGetAll<TabMetadata>('tabs');
+  const existingRecentsById = new Map(existingMeta.map((t) => [t.id, t.inRecents]));
 
-  return { importedTabs, importedWorkouts };
+  await runTx(['tabs', 'tabBlobs', 'workouts'], 'readwrite', (tx) => {
+    const tabsStore = tx.objectStore('tabs');
+    const blobsStore = tx.objectStore('tabBlobs');
+    const workoutsStore = tx.objectStore('workouts');
+
+    for (const { meta, blob } of normalizedTabs) {
+      const existingInRecents = existingRecentsById.get(meta.id);
+      const merged: TabMetadata = {
+        ...meta,
+        inRecents: existingInRecents !== undefined ? existingInRecents : meta.inRecents,
+      };
+      tabsStore.put(merged);
+      blobsStore.put(blob);
+    }
+
+    for (const workout of normalizedWorkouts) {
+      workoutsStore.put(workout);
+    }
+  });
+
+  return {
+    importedTabs: normalizedTabs.length,
+    importedWorkouts: normalizedWorkouts.length,
+  };
 }

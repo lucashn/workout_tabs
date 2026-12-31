@@ -132,21 +132,24 @@ export class FretboardView {
 
     if (this.info && this.info.hasFrets) {
       if (handChanged) {
+        this.renderedBarKey = '';
         this.renderStatic(this.info);
-        this.renderBarNotes(this.lastPositions, this.renderedBarKey + '|hand', true);
+        this.renderBarNotes(this.lastPositions, true);
       } else if (labelChanged) {
-        this.renderBarNotes(this.lastPositions, this.renderedBarKey + '|lbl', false);
+        this.renderedBarKey = '';
+        this.renderBarNotes(this.lastPositions, false);
       }
     }
   }
 
   setTrackInfo(info: TrackFretboardInfo): void {
     this.info = info;
+    this.activeKeys.clear();
+    this.renderedBarKey = '';
     this.updateVisibility();
 
     if (!info.hasFrets) {
       this.renderedStaticKey = '';
-      this.renderedBarKey = '';
       this.lastPositions = [];
       this.noteElements.clear();
       this.staticLayer.replaceChildren();
@@ -167,7 +170,7 @@ export class FretboardView {
     this.renderedBarKey = fullKey;
     this.lastPositions = positions;
 
-    this.renderBarNotes(positions, fullKey, true);
+    this.renderBarNotes(positions, true);
   }
 
   setActiveKeys(keys: Set<string>): void {
@@ -323,7 +326,7 @@ export class FretboardView {
     }
   }
 
-  private renderBarNotes(positions: FretPosition[], _key: string, autoScroll: boolean): void {
+  private renderBarNotes(positions: FretPosition[], autoScroll: boolean): void {
     const geom = this.geometry;
     if (!geom) return;
 

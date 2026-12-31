@@ -50,9 +50,15 @@
 .fret-note.is-active circle {
   fill: #f59e0b;
   stroke: #fef3c7;
-  stroke-width: 1.6;
+  stroke-width: 2;
   transform: scale(1.12);
-  filter: drop-shadow(0 0 6px rgba(245, 158, 11, 0.7));
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .fret-note.is-active circle {
+    stroke-width: 1.6;
+    filter: drop-shadow(0 0 6px rgba(245, 158, 11, 0.7));
+  }
 }
 
 .fret-note.is-active text {

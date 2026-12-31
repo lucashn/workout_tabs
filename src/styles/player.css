@@ -66,28 +66,14 @@
 }
 
 .zoom-control {
-  display: inline-flex;
-  align-items: center;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
   overflow: hidden;
 }
 
-.zoom-control button {
+.zoom-control > button {
   min-width: 34px;
   min-height: 36px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   font-size: 0.92rem;
   font-weight: 600;
-  color: var(--text-secondary);
-}
-
-.zoom-control button:hover:not(:disabled) {
-  background: var(--surface-3);
-  color: var(--text-primary);
 }
 
 .zoom-control .zoom-value {
@@ -311,27 +297,13 @@
 }
 
 .bar-nav {
-  display: inline-flex;
-  align-items: center;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
   overflow: hidden;
 }
 
-.bar-nav button {
+.bar-nav > button {
   min-width: 36px;
   min-height: 38px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   font-size: 1.1rem;
-  color: var(--text-secondary);
-}
-
-.bar-nav button:hover:not(:disabled) {
-  background: var(--surface-3);
-  color: var(--text-primary);
 }
 
 .bar-nav-label {
@@ -344,22 +316,13 @@
 
 .speed-control {
   position: relative;
-  display: inline-flex;
-  align-items: center;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
 }
 
 .speed-control > button {
   min-width: 34px;
   min-height: 38px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   font-size: 0.95rem;
   font-weight: 600;
-  color: var(--text-secondary);
 }
 
 .speed-control > button:first-of-type {
@@ -370,11 +333,6 @@
 .speed-control > button:last-of-type {
   border-top-right-radius: calc(var(--radius-sm) - 1px);
   border-bottom-right-radius: calc(var(--radius-sm) - 1px);
-}
-
-.speed-control > button:hover:not(:disabled) {
-  background: var(--surface-3);
-  color: var(--text-primary);
 }
 
 .speed-value {
@@ -394,6 +352,7 @@
   left: 50%;
   transform: translateX(-50%);
   width: 244px;
+  max-width: calc(100vw - 16px);
   background: var(--surface-1);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);

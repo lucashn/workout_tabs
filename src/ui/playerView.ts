@@ -1,6 +1,7 @@
 import type { TrackSummary } from '../types/models';
 import type { WorkoutRuntimeState } from '../workouts/workoutEngine';
-import { formatEffectiveBpm, formatZoomPercent } from '../utils/formatters';
+import { escapeHtml, formatEffectiveBpm, formatZoomPercent } from '../utils/formatters';
+import { setElementTooltip } from '../utils/tooltips';
 import { FretboardView } from '../fretboard/fretboardView';
 
 export interface PlayerViewCallbacks {
@@ -43,6 +44,13 @@ export class PlayerView {
   private readonly soundfontStatusEl: HTMLSpanElement;
   private readonly landscapeHintEl: HTMLDivElement;
   private readonly workoutBarEl: HTMLDivElement;
+  private readonly workoutTitleEl: HTMLSpanElement;
+  private readonly workoutCountInEl: HTMLSpanElement;
+  private readonly workoutSpeedEl: HTMLElement;
+  private readonly workoutBpmEl: HTMLSpanElement;
+  private readonly workoutRepeatEl: HTMLElement;
+  private readonly workoutNextEl: HTMLSpanElement;
+  private readonly workoutProgressFillEl: HTMLDivElement;
   private readonly playBtn: HTMLButtonElement;
   private readonly barLabelEl: HTMLSpanElement;
   private readonly speedControlEl: HTMLDivElement;
@@ -56,12 +64,14 @@ export class PlayerView {
   private currentSpeedPercent = 100;
   private isSpeedPopoverOpen = false;
   private readonly callbacks: PlayerViewCallbacks;
+
   private readonly handleDocumentPointerDown = (e: MouseEvent): void => {
     if (!this.isSpeedPopoverOpen) return;
     if (e.target instanceof Node && !this.speedControlEl.contains(e.target)) {
       this.closeSpeedPopover();
     }
   };
+
   private readonly handleDocumentKeyDown = (e: KeyboardEvent): void => {
     if (e.key === 'Escape' && this.isSpeedPopoverOpen) {
       e.preventDefault();
@@ -89,7 +99,7 @@ export class PlayerView {
 
         <div class="player-topbar-center">
           <select class="select track-select" data-role="track-select" title="Selecionar instrumento exibido na tablatura" aria-label="Selecionar instrumento"></select>
-          <div class="zoom-control" role="group" aria-label="Zoom da tablatura">
+          <div class="zoom-control seg-control" role="group" aria-label="Zoom da tablatura">
             <button type="button" data-action="zoom-out" title="Diminuir zoom (−10%)" aria-label="Diminuir zoom">−</button>
             <button type="button" class="zoom-value" data-action="zoom-reset" title="Resetar zoom para 150%">150%</button>
             <button type="button" data-action="zoom-in" title="Aumentar zoom (+10%)" aria-label="Aumentar zoom">+</button>
@@ -119,7 +129,29 @@ export class PlayerView {
         </div>
       </div>
 
-      <div class="workout-bar hidden" data-role="workout-bar"></div>
+      <div class="workout-bar hidden" data-role="workout-bar">
+        <div class="workout-bar-info">
+          <span class="workout-bar-title" data-role="w-title"></span>
+          <span class="badge badge-accent hidden" data-role="w-countin">Count-in…</span>
+          <span class="workout-metric">
+            Vel.: <strong data-role="w-speed"></strong> <span data-role="w-bpm"></span>
+          </span>
+          <span class="workout-metric">
+            Rep.: <strong data-role="w-repeat"></strong>
+          </span>
+          <span class="workout-metric" data-role="w-next"></span>
+          <div class="workout-progress-track" aria-hidden="true">
+            <div class="workout-progress-fill" data-role="w-progress" style="width:0%"></div>
+          </div>
+        </div>
+        <div class="workout-bar-controls">
+          <button type="button" class="btn btn-secondary btn-sm" data-waction="prev" title="Voltar degrau">− Degrau</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-waction="repeat" title="Repetir degrau atual">↺ Repetir</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-waction="next" title="Avançar degrau">+ Degrau</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-waction="restart" title="Reiniciar workout">Reiniciar</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-waction="exit" title="Sair do modo workout">Sair</button>
+        </div>
+      </div>
 
       <footer class="transport-bar">
         <div class="transport-group">
@@ -129,13 +161,13 @@ export class PlayerView {
         </div>
 
         <div class="transport-group">
-          <div class="bar-nav">
+          <div class="bar-nav seg-control">
             <button type="button" data-action="prev-bar" title="Compasso anterior (←)" aria-label="Compasso anterior">‹</button>
             <span class="bar-nav-label" data-role="bar-label">Comp. 1 / 1</span>
             <button type="button" data-action="next-bar" title="Próximo compasso (→)" aria-label="Próximo compasso">›</button>
           </div>
 
-          <div class="speed-control" data-role="speed-control">
+          <div class="speed-control seg-control" data-role="speed-control">
             <button type="button" data-action="speed-down" title="Reduzir velocidade (múltiplo de 5%)" aria-label="Reduzir velocidade">−</button>
             <button type="button" class="speed-value" data-action="speed-pick" title="Definir velocidade de reprodução (%)" aria-haspopup="dialog" aria-expanded="false">100%</button>
             <button type="button" data-action="speed-up" title="Aumentar velocidade (múltiplo de 5%)" aria-label="Aumentar velocidade">+</button>
@@ -202,6 +234,13 @@ export class PlayerView {
     this.soundfontStatusEl = this.element.querySelector('[data-role="sf-status"]')!;
     this.landscapeHintEl = this.element.querySelector('[data-role="landscape-hint"]')!;
     this.workoutBarEl = this.element.querySelector('[data-role="workout-bar"]')!;
+    this.workoutTitleEl = this.element.querySelector('[data-role="w-title"]')!;
+    this.workoutCountInEl = this.element.querySelector('[data-role="w-countin"]')!;
+    this.workoutSpeedEl = this.element.querySelector('[data-role="w-speed"]')!;
+    this.workoutBpmEl = this.element.querySelector('[data-role="w-bpm"]')!;
+    this.workoutRepeatEl = this.element.querySelector('[data-role="w-repeat"]')!;
+    this.workoutNextEl = this.element.querySelector('[data-role="w-next"]')!;
+    this.workoutProgressFillEl = this.element.querySelector('[data-role="w-progress"]')!;
     this.playBtn = this.element.querySelector('[data-action="play-pause"]')!;
     this.barLabelEl = this.element.querySelector('[data-role="bar-label"]')!;
     this.speedControlEl = this.element.querySelector('[data-role="speed-control"]')!;
@@ -212,9 +251,7 @@ export class PlayerView {
     this.loopBtn = this.element.querySelector('[data-action="toggle-loop"]')!;
     this.metronomeBtn = this.element.querySelector('[data-action="toggle-metronome"]')!;
 
-    const fretboardWrap = this.element.querySelector('[data-role="fretboard-wrap"]')!;
-    fretboardWrap.appendChild(this.fretboard.element);
-
+    this.element.querySelector('[data-role="fretboard-wrap"]')!.appendChild(this.fretboard.element);
     this.bindEvents();
   }
 
@@ -225,6 +262,10 @@ export class PlayerView {
   hide(): void {
     this.closeSpeedPopover();
     this.element.classList.add('hidden');
+  }
+
+  destroy(): void {
+    this.closeSpeedPopover();
   }
 
   setLoading(loading: boolean, message = 'Carregando tablatura...'): void {
@@ -246,7 +287,7 @@ export class PlayerView {
     this.trackSelectEl.innerHTML = tracks
       .map(
         (t) =>
-          `<option value="${t.index}"${t.index === selectedTrackIndex ? ' selected' : ''}>${t.name}${t.isPercussion ? ' (Perc.)' : ''}</option>`
+          `<option value="${t.index}"${t.index === selectedTrackIndex ? ' selected' : ''}>${escapeHtml(t.name)}${t.isPercussion ? ' (Perc.)' : ''}</option>`
       )
       .join('');
   }
@@ -260,11 +301,7 @@ export class PlayerView {
   }
 
   setDefaultZoomTooltip(defaultScale: number): void {
-    const label = `Resetar zoom para ${formatZoomPercent(defaultScale)}`;
-    this.zoomValueEl.setAttribute('title', label);
-    if (this.zoomValueEl.hasAttribute('data-tooltip')) {
-      this.zoomValueEl.setAttribute('data-tooltip', label);
-    }
+    setElementTooltip(this.zoomValueEl, `Resetar zoom para ${formatZoomPercent(defaultScale)}`);
   }
 
   setLandscapeHintVisible(visible: boolean): void {
@@ -278,12 +315,8 @@ export class PlayerView {
 
   setPlaying(playing: boolean): void {
     this.playBtn.textContent = playing ? '❚❚' : '▶';
-    const label = playing ? 'Pausar (Espaço)' : 'Reproduzir (Espaço)';
     this.playBtn.setAttribute('aria-label', playing ? 'Pausar' : 'Reproduzir');
-    this.playBtn.setAttribute('title', label);
-    if (this.playBtn.hasAttribute('data-tooltip')) {
-      this.playBtn.setAttribute('data-tooltip', label);
-    }
+    setElementTooltip(this.playBtn, playing ? 'Pausar (Espaço)' : 'Reproduzir (Espaço)');
   }
 
   setBarPosition(currentBar: number, totalBars: number): void {
@@ -300,12 +333,67 @@ export class PlayerView {
     this.speedSliderEl.value = String(percent);
   }
 
+  setLooping(enabled: boolean): void {
+    this.loopBtn.classList.toggle('is-active', enabled);
+    this.loopBtn.setAttribute('aria-pressed', String(enabled));
+  }
+
+  setMetronome(enabled: boolean): void {
+    this.metronomeBtn.classList.toggle('is-active', enabled);
+    this.metronomeBtn.setAttribute('aria-pressed', String(enabled));
+  }
+
+  setWorkoutState(state: WorkoutRuntimeState, baseBpm: number): void {
+    if (state.status === 'idle' || !state.workout) {
+      this.workoutBarEl.classList.add('hidden');
+      this.workoutBarEl.classList.remove('is-completed');
+      return;
+    }
+
+    const isCompleted = state.status === 'completed';
+    this.workoutBarEl.classList.remove('hidden');
+    this.workoutBarEl.classList.toggle('is-completed', isCompleted);
+
+    const progress =
+      state.totalSteps > 0
+        ? Math.min(100, Math.round((state.completedSteps / state.totalSteps) * 100))
+        : 0;
+
+    this.workoutTitleEl.textContent = `${isCompleted ? '✓ Workout concluído:' : '⚡ Workout:'} ${state.workout.name}`;
+    this.workoutCountInEl.classList.toggle('hidden', !state.isCountingIn);
+    this.workoutSpeedEl.textContent = `${state.currentSpeed}%`;
+    this.workoutBpmEl.textContent = `(${formatEffectiveBpm(baseBpm, state.currentSpeed)})`;
+    this.workoutRepeatEl.textContent = `${state.currentRepeat}/${state.repeatsPerStep}`;
+    this.workoutNextEl.textContent = isCompleted
+      ? 'Meta atingida!'
+      : state.nextSpeed !== null
+        ? `Próx.: ${state.nextSpeed}%`
+        : 'Último degrau';
+    this.workoutProgressFillEl.style.width = `${progress}%`;
+  }
+
   private openSpeedPopover(): void {
     this.isSpeedPopoverOpen = true;
     this.speedInputEl.value = String(this.currentSpeedPercent);
     this.speedSliderEl.value = String(this.currentSpeedPercent);
+    this.speedPopoverEl.style.left = '50%';
+    this.speedPopoverEl.style.transform = 'translateX(-50%)';
     this.speedPopoverEl.classList.remove('hidden');
     this.speedValueEl.setAttribute('aria-expanded', 'true');
+
+    // Clamp horizontally within viewport margins on narrow mobile screens
+    const margin = 8;
+    const rect = this.speedPopoverEl.getBoundingClientRect();
+    let shiftX = 0;
+    if (rect.left < margin) {
+      shiftX = margin - rect.left;
+    } else if (rect.right > window.innerWidth - margin) {
+      shiftX = window.innerWidth - margin - rect.right;
+    }
+    if (shiftX !== 0) {
+      this.speedPopoverEl.style.transform = `translateX(calc(-50% + ${Math.round(shiftX)}px))`;
+    }
+
     document.addEventListener('mousedown', this.handleDocumentPointerDown);
     document.addEventListener('keydown', this.handleDocumentKeyDown);
     this.speedInputEl.focus();
@@ -321,135 +409,12 @@ export class PlayerView {
     document.removeEventListener('keydown', this.handleDocumentKeyDown);
   }
 
-  setLooping(enabled: boolean): void {
-    this.loopBtn.classList.toggle('is-active', enabled);
-    this.loopBtn.setAttribute('aria-pressed', String(enabled));
-  }
-
-  setMetronome(enabled: boolean): void {
-    this.metronomeBtn.classList.toggle('is-active', enabled);
-    this.metronomeBtn.setAttribute('aria-pressed', String(enabled));
-  }
-
-  setWorkoutState(state: WorkoutRuntimeState, baseBpm: number): void {
-    if (state.status === 'idle' || !state.workout) {
-      this.workoutBarEl.classList.add('hidden');
-      this.workoutBarEl.classList.remove('is-completed');
-      this.workoutBarEl.innerHTML = '';
-      return;
-    }
-
-    const isCompleted = state.status === 'completed';
-    this.workoutBarEl.classList.remove('hidden');
-    this.workoutBarEl.classList.toggle('is-completed', isCompleted);
-
-    const progress =
-      state.totalSteps > 0
-        ? Math.min(100, Math.round((state.completedSteps / state.totalSteps) * 100))
-        : 0;
-    const effectiveBpm = formatEffectiveBpm(baseBpm, state.currentSpeed);
-    const nextLabel =
-      state.nextSpeed !== null ? `Próx.: ${state.nextSpeed}%` : 'Último degrau';
-    const countInBadge = state.isCountingIn
-      ? `<span class="badge badge-accent">Count-in…</span>`
-      : '';
-
-    this.workoutBarEl.innerHTML = `
-      <div class="workout-bar-info">
-        <span class="workout-bar-title">
-          ${isCompleted ? '✓ Workout concluído:' : '⚡ Workout:'} ${state.workout.name}
-        </span>
-        ${countInBadge}
-        <span class="workout-metric">
-          Vel.: <strong>${state.currentSpeed}%</strong> (${effectiveBpm})
-        </span>
-        <span class="workout-metric">
-          Rep.: <strong>${state.currentRepeat}/${state.repeatsPerStep}</strong>
-        </span>
-        <span class="workout-metric">${isCompleted ? 'Meta atingida!' : nextLabel}</span>
-        <div class="workout-progress-track" aria-hidden="true">
-          <div class="workout-progress-fill" style="width:${progress}%"></div>
-        </div>
-      </div>
-      <div class="workout-bar-controls">
-        <button type="button" class="btn btn-secondary btn-sm" data-waction="prev" title="Voltar degrau">− Degrau</button>
-        <button type="button" class="btn btn-secondary btn-sm" data-waction="repeat" title="Repetir degrau atual">↺ Repetir</button>
-        <button type="button" class="btn btn-secondary btn-sm" data-waction="next" title="Avançar degrau">+ Degrau</button>
-        <button type="button" class="btn btn-secondary btn-sm" data-waction="restart" title="Reiniciar workout">Reiniciar</button>
-        <button type="button" class="btn btn-ghost btn-sm" data-waction="exit" title="Sair do modo workout">Sair</button>
-      </div>
-    `;
-
-    this.workoutBarEl.querySelector('[data-waction="prev"]')?.addEventListener('click', () => {
-      this.callbacks.onWorkoutPrevStep();
-    });
-    this.workoutBarEl.querySelector('[data-waction="repeat"]')?.addEventListener('click', () => {
-      this.callbacks.onWorkoutRepeatStep();
-    });
-    this.workoutBarEl.querySelector('[data-waction="next"]')?.addEventListener('click', () => {
-      this.callbacks.onWorkoutNextStep();
-    });
-    this.workoutBarEl.querySelector('[data-waction="restart"]')?.addEventListener('click', () => {
-      this.callbacks.onWorkoutRestart();
-    });
-    this.workoutBarEl.querySelector('[data-waction="exit"]')?.addEventListener('click', () => {
-      this.callbacks.onWorkoutExit();
-    });
-  }
-
   private bindEvents(): void {
-    this.element.querySelector('[data-action="dismiss-landscape-hint"]')?.addEventListener('click', () => {
-      this.setLandscapeHintVisible(false);
-    });
-    this.element.querySelector('[data-action="back"]')?.addEventListener('click', () => {
-      this.callbacks.onBackHome();
-    });
+    this.element.addEventListener('click', this.handleClick);
     this.trackSelectEl.addEventListener('change', () => {
       this.callbacks.onSelectTrack(Number(this.trackSelectEl.value));
     });
-    this.element.querySelector('[data-action="zoom-out"]')?.addEventListener('click', () => {
-      this.callbacks.onZoomChange(-0.1);
-    });
-    this.element.querySelector('[data-action="zoom-in"]')?.addEventListener('click', () => {
-      this.callbacks.onZoomChange(0.1);
-    });
-    this.zoomValueEl.addEventListener('click', () => {
-      this.callbacks.onZoomReset();
-    });
-    this.fretboardBtn.addEventListener('click', () => {
-      this.callbacks.onToggleFretboard();
-    });
-    this.element.querySelector('[data-action="open-options"]')?.addEventListener('click', () => {
-      this.callbacks.onOpenOptions();
-    });
-    this.element.querySelector('[data-action="rewind"]')?.addEventListener('click', () => {
-      this.callbacks.onRewind();
-    });
-    this.playBtn.addEventListener('click', () => {
-      this.callbacks.onPlayPause();
-    });
-    this.element.querySelector('[data-action="stop"]')?.addEventListener('click', () => {
-      this.callbacks.onStop();
-    });
-    this.element.querySelector('[data-action="prev-bar"]')?.addEventListener('click', () => {
-      this.callbacks.onPrevBar();
-    });
-    this.element.querySelector('[data-action="next-bar"]')?.addEventListener('click', () => {
-      this.callbacks.onNextBar();
-    });
-    this.element.querySelector('[data-action="speed-down"]')?.addEventListener('click', () => {
-      this.callbacks.onSpeedDelta(-1);
-    });
-    this.element.querySelector('[data-action="speed-up"]')?.addEventListener('click', () => {
-      this.callbacks.onSpeedDelta(1);
-    });
-    this.speedValueEl.addEventListener('click', () => {
-      if (this.isSpeedPopoverOpen) {
-        this.closeSpeedPopover();
-      } else {
-        this.openSpeedPopover();
-      }
-    });
+
     this.speedSliderEl.addEventListener('input', () => {
       const val = Number(this.speedSliderEl.value);
       this.speedInputEl.value = String(val);
@@ -469,23 +434,89 @@ export class PlayerView {
       }
       this.closeSpeedPopover();
     });
-    this.speedPopoverEl.querySelectorAll<HTMLButtonElement>('[data-speed-preset]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const val = Number(btn.dataset.speedPreset);
-        if (Number.isFinite(val)) {
-          this.callbacks.onSpeedSet(val);
-        }
-        this.closeSpeedPopover();
-      });
-    });
-    this.loopBtn.addEventListener('click', () => {
-      this.callbacks.onToggleLoop();
-    });
-    this.metronomeBtn.addEventListener('click', () => {
-      this.callbacks.onToggleMetronome();
-    });
-    this.element.querySelector('[data-action="open-workout"]')?.addEventListener('click', () => {
-      this.callbacks.onOpenLoopWorkout();
-    });
   }
+
+  private readonly handleClick = (e: MouseEvent): void => {
+    const btn = e.target instanceof Element ? e.target.closest<HTMLButtonElement>('button') : null;
+    if (!btn) return;
+    const d = btn.dataset;
+
+    if (d.speedPreset !== undefined) {
+      const val = Number(d.speedPreset);
+      if (Number.isFinite(val)) this.callbacks.onSpeedSet(val);
+      this.closeSpeedPopover();
+      return;
+    }
+
+    switch (d.waction) {
+      case 'prev':
+        return this.callbacks.onWorkoutPrevStep();
+      case 'repeat':
+        return this.callbacks.onWorkoutRepeatStep();
+      case 'next':
+        return this.callbacks.onWorkoutNextStep();
+      case 'restart':
+        return this.callbacks.onWorkoutRestart();
+      case 'exit':
+        return this.callbacks.onWorkoutExit();
+    }
+
+    switch (d.action) {
+      case 'dismiss-landscape-hint':
+        this.setLandscapeHintVisible(false);
+        break;
+      case 'back':
+        this.callbacks.onBackHome();
+        break;
+      case 'zoom-out':
+        this.callbacks.onZoomChange(-0.1);
+        break;
+      case 'zoom-in':
+        this.callbacks.onZoomChange(0.1);
+        break;
+      case 'zoom-reset':
+        this.callbacks.onZoomReset();
+        break;
+      case 'toggle-fretboard':
+        this.callbacks.onToggleFretboard();
+        break;
+      case 'open-options':
+        this.callbacks.onOpenOptions();
+        break;
+      case 'rewind':
+        this.callbacks.onRewind();
+        break;
+      case 'play-pause':
+        this.callbacks.onPlayPause();
+        break;
+      case 'stop':
+        this.callbacks.onStop();
+        break;
+      case 'prev-bar':
+        this.callbacks.onPrevBar();
+        break;
+      case 'next-bar':
+        this.callbacks.onNextBar();
+        break;
+      case 'speed-down':
+        this.callbacks.onSpeedDelta(-1);
+        break;
+      case 'speed-up':
+        this.callbacks.onSpeedDelta(1);
+        break;
+      case 'speed-pick':
+        if (this.isSpeedPopoverOpen) this.closeSpeedPopover();
+        else this.openSpeedPopover();
+        break;
+      case 'toggle-loop':
+        this.callbacks.onToggleLoop();
+        break;
+      case 'toggle-metronome':
+        this.callbacks.onToggleMetronome();
+        break;
+      case 'open-workout':
+        this.callbacks.onOpenLoopWorkout();
+        break;
+    }
+  };
 }

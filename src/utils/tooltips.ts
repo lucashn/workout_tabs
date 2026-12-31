@@ -3,6 +3,13 @@ const SHOW_DELAY_MS = 150;
 const GAP_PX = 8;
 const VIEWPORT_MARGIN = 8;
 
+export function setElementTooltip(el: HTMLElement, text: string): void {
+  el.setAttribute('title', text);
+  if (el.hasAttribute('data-tooltip')) {
+    el.setAttribute('data-tooltip', text);
+  }
+}
+
 export function initGlobalTooltips(): () => void {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     return () => {};

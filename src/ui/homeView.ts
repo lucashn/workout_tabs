@@ -1,6 +1,7 @@
 import type { TabMetadata, ThemeMode, WorkoutRecord } from '../types/models';
 import type { BuiltInTabDefinition } from '../samples/builtInTabs';
 import { escapeHtml, formatRelativeDate } from '../utils/formatters';
+import { setElementTooltip } from '../utils/tooltips';
 
 export type HomeTabSection = 'recents' | 'workouts';
 
@@ -28,8 +29,18 @@ export interface HomeViewData {
 export class HomeView {
   readonly element: HTMLElement;
   private readonly callbacks: HomeViewCallbacks;
+  private readonly themeBtnEl: HTMLButtonElement;
+  private readonly recentsTabBtnEl: HTMLButtonElement;
+  private readonly workoutsTabBtnEl: HTMLButtonElement;
+  private readonly recentsCountEl: HTMLSpanElement;
+  private readonly workoutsCountEl: HTMLSpanElement;
+  private readonly searchInputEl: HTMLInputElement;
+  private readonly listContainerEl: HTMLDivElement;
+  private readonly samplesGridEl: HTMLDivElement;
+
   private activeSection: HomeTabSection = 'recents';
   private searchQuery = '';
+  private renderedSamplesRef: BuiltInTabDefinition[] | null = null;
   private data: HomeViewData = {
     recents: [],
     allTabs: new Map(),
@@ -42,41 +53,6 @@ export class HomeView {
     this.callbacks = callbacks;
     this.element = document.createElement('div');
     this.element.className = 'home-view';
-    this.render();
-  }
-
-  setData(data: HomeViewData): void {
-    this.data = data;
-    this.render();
-  }
-
-  setSection(section: HomeTabSection): void {
-    this.activeSection = section;
-    this.render();
-  }
-
-  private render(): void {
-    const q = this.searchQuery.trim().toLowerCase();
-    const filteredRecents = q
-      ? this.data.recents.filter(
-        (t) =>
-          t.title.toLowerCase().includes(q) ||
-          t.artist.toLowerCase().includes(q) ||
-          t.fileName.toLowerCase().includes(q)
-      )
-      : this.data.recents;
-
-    const filteredWorkouts = q
-      ? this.data.workouts.filter((w) => {
-        const tab = this.data.allTabs.get(w.tabId);
-        return (
-          w.name.toLowerCase().includes(q) ||
-          (tab?.title.toLowerCase().includes(q) ?? false) ||
-          (tab?.artist.toLowerCase().includes(q) ?? false)
-        );
-      })
-      : this.data.workouts;
-
     this.element.innerHTML = `
       <header class="home-header">
         <div class="home-brand">
@@ -90,8 +66,8 @@ export class HomeView {
           <button type="button" class="btn-icon" data-action="open-about" title="Sobre o Workout Tabs" aria-label="Sobre o Workout Tabs">
             ⓘ
           </button>
-          <button type="button" class="btn-icon" data-action="toggle-theme" title="Alternar tema (${this.data.theme === 'dark' ? 'Claro' : 'Escuro'})" aria-label="Alternar tema">
-            ${this.data.theme === 'dark' ? '☀' : '☾'}
+          <button type="button" class="btn-icon" data-action="toggle-theme" title="Alternar tema (Claro)" aria-label="Alternar tema">
+            ☀
           </button>
           <button type="button" class="btn btn-primary" data-action="open-file" title="Abrir arquivo de tablatura do dispositivo">
             <span aria-hidden="true">＋</span>
@@ -106,24 +82,24 @@ export class HomeView {
             <button
               type="button"
               role="tab"
-              aria-selected="${this.activeSection === 'recents'}"
-              class="home-tab-btn${this.activeSection === 'recents' ? ' is-active' : ''}"
+              aria-selected="true"
+              class="home-tab-btn is-active"
               data-section="recents"
               title="Ver tablaturas abertas recentemente"
             >
               Recentes
-              <span class="home-tab-count">${this.data.recents.length}</span>
+              <span class="home-tab-count" data-role="recents-count">0</span>
             </button>
             <button
               type="button"
               role="tab"
-              aria-selected="${this.activeSection === 'workouts'}"
-              class="home-tab-btn${this.activeSection === 'workouts' ? ' is-active' : ''}"
+              aria-selected="false"
+              class="home-tab-btn"
               data-section="workouts"
               title="Ver workouts salvos"
             >
               Workouts
-              <span class="home-tab-count">${this.data.workouts.length}</span>
+              <span class="home-tab-count" data-role="workouts-count">0</span>
             </button>
           </div>
 
@@ -132,49 +108,18 @@ export class HomeView {
             <input
               type="search"
               class="input"
-              placeholder="${this.activeSection === 'recents' ? 'Buscar música, artista ou arquivo...' : 'Buscar workout ou música...'}"
-              value="${escapeHtml(this.searchQuery)}"
+              placeholder="Buscar música, artista ou arquivo..."
               data-role="search"
               aria-label="Buscar"
             />
           </div>
         </div>
 
-        ${this.activeSection === 'recents'
-        ? this.renderRecents(filteredRecents, q)
-        : this.renderWorkouts(filteredWorkouts, q)
-      }
+        <div data-role="home-list"></div>
 
         <section class="samples-section">
           <h2>Exemplos</h2>
-          <div class="card-grid">
-            ${this.data.samples
-        .map(
-          (sample, idx) => `
-                <article class="tab-card">
-                  <div class="tab-card-header">
-                    <div>
-                      <h3 class="card-title">${escapeHtml(sample.title)}</h3>
-                      <p class="card-subtitle">${escapeHtml(sample.artist)}</p>
-                    </div>
-                    <span class="badge badge-accent">Exemplo</span>
-                  </div>
-                  <div class="card-meta">
-                    <span class="badge">${sample.tracks.length} ${sample.tracks.length === 1 ? 'trilha' : 'trilhas'}</span>
-                    <span class="badge">${sample.barCount} compassos</span>
-                    <span class="badge">AlphaTex</span>
-                  </div>
-                  <div class="card-footer">
-                    <span class="card-time">${sample.tracks.map((t) => escapeHtml(t.name)).join(' · ')}</span>
-                    <button type="button" class="btn btn-secondary btn-sm" data-open-sample="${idx}" title="Abrir exercício">
-                      Abrir
-                    </button>
-                  </div>
-                </article>
-              `
-        )
-        .join('')}
-          </div>
+          <div class="card-grid" data-role="samples-grid"></div>
         </section>
 
         <p class="home-drop-hint">
@@ -183,7 +128,106 @@ export class HomeView {
       </main>
     `;
 
-    this.bindEvents();
+    this.themeBtnEl = this.element.querySelector('[data-action="toggle-theme"]')!;
+    this.recentsTabBtnEl = this.element.querySelector('[data-section="recents"]')!;
+    this.workoutsTabBtnEl = this.element.querySelector('[data-section="workouts"]')!;
+    this.recentsCountEl = this.element.querySelector('[data-role="recents-count"]')!;
+    this.workoutsCountEl = this.element.querySelector('[data-role="workouts-count"]')!;
+    this.searchInputEl = this.element.querySelector('[data-role="search"]')!;
+    this.listContainerEl = this.element.querySelector('[data-role="home-list"]')!;
+    this.samplesGridEl = this.element.querySelector('[data-role="samples-grid"]')!;
+
+    this.element.addEventListener('click', this.handleClick);
+    this.searchInputEl.addEventListener('input', () => {
+      this.searchQuery = this.searchInputEl.value;
+      this.renderList();
+    });
+  }
+
+  setData(data: HomeViewData): void {
+    this.data = data;
+    this.syncChrome();
+    this.renderList();
+    if (this.renderedSamplesRef !== data.samples) {
+      this.renderedSamplesRef = data.samples;
+      this.renderSamples();
+    }
+  }
+
+  private syncChrome(): void {
+    const isDark = this.data.theme === 'dark';
+    this.themeBtnEl.textContent = isDark ? '☀' : '☾';
+    setElementTooltip(this.themeBtnEl, `Alternar tema (${isDark ? 'Claro' : 'Escuro'})`);
+
+    const isRecents = this.activeSection === 'recents';
+    this.recentsTabBtnEl.classList.toggle('is-active', isRecents);
+    this.recentsTabBtnEl.setAttribute('aria-selected', String(isRecents));
+    this.workoutsTabBtnEl.classList.toggle('is-active', !isRecents);
+    this.workoutsTabBtnEl.setAttribute('aria-selected', String(!isRecents));
+
+    this.recentsCountEl.textContent = String(this.data.recents.length);
+    this.workoutsCountEl.textContent = String(this.data.workouts.length);
+    this.searchInputEl.placeholder = isRecents
+      ? 'Buscar música, artista ou arquivo...'
+      : 'Buscar workout ou música...';
+  }
+
+  private renderSamples(): void {
+    this.samplesGridEl.innerHTML = this.data.samples
+      .map(
+        (sample, idx) => `
+        <article class="tab-card">
+          <div class="tab-card-header">
+            <div>
+              <h3 class="card-title">${escapeHtml(sample.title)}</h3>
+              <p class="card-subtitle">${escapeHtml(sample.artist)}</p>
+            </div>
+            <span class="badge badge-accent">Exemplo</span>
+          </div>
+          <div class="card-meta">
+            <span class="badge">${sample.tracks.length} ${sample.tracks.length === 1 ? 'trilha' : 'trilhas'}</span>
+            <span class="badge">${sample.barCount} compassos</span>
+            <span class="badge">AlphaTex</span>
+          </div>
+          <div class="card-footer">
+            <span class="card-time">${sample.tracks.map((t) => escapeHtml(t.name)).join(' · ')}</span>
+            <button type="button" class="btn btn-secondary btn-sm" data-open-sample="${idx}" title="Abrir exercício">
+              Abrir
+            </button>
+          </div>
+        </article>
+      `
+      )
+      .join('');
+  }
+
+  private renderList(): void {
+    const q = this.searchQuery.trim().toLowerCase();
+
+    if (this.activeSection === 'recents') {
+      const filteredRecents = q
+        ? this.data.recents.filter(
+            (t) =>
+              t.title.toLowerCase().includes(q) ||
+              t.artist.toLowerCase().includes(q) ||
+              t.fileName.toLowerCase().includes(q)
+          )
+        : this.data.recents;
+      this.listContainerEl.innerHTML = this.renderRecents(filteredRecents, q);
+      return;
+    }
+
+    const filteredWorkouts = q
+      ? this.data.workouts.filter((w) => {
+          const tab = this.data.allTabs.get(w.tabId);
+          return (
+            w.name.toLowerCase().includes(q) ||
+            (tab?.title.toLowerCase().includes(q) ?? false) ||
+            (tab?.artist.toLowerCase().includes(q) ?? false)
+          );
+        })
+      : this.data.workouts;
+    this.listContainerEl.innerHTML = this.renderWorkouts(filteredWorkouts, q);
   }
 
   private renderRecents(items: TabMetadata[], query: string): string {
@@ -193,24 +237,27 @@ export class HomeView {
           <h3>${query ? 'Nenhuma tablatura encontrada' : 'Sua lista de recentes está vazia'}</h3>
           <p>
             ${query
-          ? 'Tente outro termo de busca ou limpe o campo acima.'
-          : 'Abra um arquivo Guitar Pro / MusicXML / AlphaTex ou experimente os exemplos embutidos logo abaixo.'
-        }
+              ? 'Tente outro termo de busca ou limpe o campo acima.'
+              : 'Abra um arquivo Guitar Pro / MusicXML / AlphaTex ou experimente os exemplos embutidos logo abaixo.'}
           </p>
           ${!query
-          ? `<button type="button" class="btn btn-primary" data-action="open-file" title="Abrir arquivo de tablatura do dispositivo">Abrir Tablatura</button>`
-          : ''
-        }
+            ? `<button type="button" class="btn btn-primary" data-action="open-file" title="Abrir arquivo de tablatura do dispositivo">Abrir Tablatura</button>`
+            : ''}
         </div>
       `;
+    }
+
+    const workoutCounts = new Map<string, number>();
+    for (const w of this.data.workouts) {
+      workoutCounts.set(w.tabId, (workoutCounts.get(w.tabId) ?? 0) + 1);
     }
 
     return `
       <div class="card-grid">
         ${items
-        .map((tab) => {
-          const workoutCount = this.data.workouts.filter((w) => w.tabId === tab.id).length;
-          return `
+          .map((tab) => {
+            const workoutCount = workoutCounts.get(tab.id) ?? 0;
+            return `
               <article class="tab-card">
                 <div class="tab-card-header">
                   <div>
@@ -231,9 +278,8 @@ export class HomeView {
                   <span class="badge">${tab.tracks.length} ${tab.tracks.length === 1 ? 'trilha' : 'trilhas'}</span>
                   <span class="badge">${tab.barCount} compassos</span>
                   ${workoutCount > 0
-              ? `<span class="badge badge-accent">${workoutCount} ${workoutCount === 1 ? 'workout' : 'workouts'}</span>`
-              : ''
-            }
+                    ? `<span class="badge badge-accent">${workoutCount} ${workoutCount === 1 ? 'workout' : 'workouts'}</span>`
+                    : ''}
                 </div>
                 <div class="card-footer">
                   <span class="card-time">Aberto: ${formatRelativeDate(tab.lastOpenedAt)}</span>
@@ -243,8 +289,8 @@ export class HomeView {
                 </div>
               </article>
             `;
-        })
-        .join('')}
+          })
+          .join('')}
       </div>
     `;
   }
@@ -269,9 +315,8 @@ export class HomeView {
           <h3>${query ? 'Nenhum workout encontrado' : 'Nenhum workout salvo ainda'}</h3>
           <p>
             ${query
-          ? 'Tente outro termo de busca.'
-          : 'Abra uma tablatura, clique em "Loop / Workout" e salve um treino progressivo entre dois compassos.'
-        }
+              ? 'Tente outro termo de busca.'
+              : 'Abra uma tablatura, clique em "Loop / Workout" e salve um treino progressivo entre dois compassos.'}
           </p>
           ${!query ? backupButtons : ''}
         </div>
@@ -285,10 +330,10 @@ export class HomeView {
         </div>
         <div class="card-grid">
           ${items
-          .map((w) => {
-            const tab = this.data.allTabs.get(w.tabId);
-            const trackName = tab?.tracks[w.trackIndex]?.name ?? `Trilha ${w.trackIndex + 1}`;
-            return `
+            .map((w) => {
+              const tab = this.data.allTabs.get(w.tabId);
+              const trackName = tab?.tracks[w.trackIndex]?.name ?? `Trilha ${w.trackIndex + 1}`;
+              return `
                 <article class="workout-card">
                   <div class="workout-card-header">
                     <div>
@@ -317,87 +362,57 @@ export class HomeView {
                   </div>
                 </article>
               `;
-          })
-          .join('')}
+            })
+            .join('')}
         </div>
       </div>
     `;
   }
 
-  private bindEvents(): void {
-    this.element.querySelectorAll('[data-action="open-file"]').forEach((btn) => {
-      btn.addEventListener('click', () => this.callbacks.onOpenFileRequest());
-    });
-    this.element.querySelector('[data-action="toggle-theme"]')?.addEventListener('click', () => {
-      this.callbacks.onToggleTheme();
-    });
-    this.element.querySelector('[data-action="open-about"]')?.addEventListener('click', () => {
-      this.callbacks.onOpenAbout();
-    });
-    this.element.querySelector('[data-action="export-backup"]')?.addEventListener('click', () => {
-      this.callbacks.onExportBackup();
-    });
-    this.element.querySelector('[data-action="import-backup"]')?.addEventListener('click', () => {
-      this.callbacks.onImportBackup();
-    });
+  private readonly handleClick = (e: MouseEvent): void => {
+    const btn = e.target instanceof Element ? e.target.closest<HTMLButtonElement>('button') : null;
+    if (!btn) return;
+    const d = btn.dataset;
 
-    this.element.querySelectorAll<HTMLButtonElement>('[data-section]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const section = btn.dataset.section as HomeTabSection;
-        if (section && section !== this.activeSection) {
-          this.activeSection = section;
-          this.render();
-        }
-      });
-    });
-
-    const searchInput = this.element.querySelector<HTMLInputElement>('[data-role="search"]');
-    searchInput?.addEventListener('input', () => {
-      const caret = searchInput.selectionStart;
-      this.searchQuery = searchInput.value;
-      this.render();
-      const restored = this.element.querySelector<HTMLInputElement>('[data-role="search"]');
-      if (restored) {
-        restored.focus();
-        if (caret !== null) restored.setSelectionRange(caret, caret);
+    if (d.section === 'recents' || d.section === 'workouts') {
+      if (d.section !== this.activeSection) {
+        this.activeSection = d.section;
+        this.syncChrome();
+        this.renderList();
       }
-    });
+      return;
+    }
 
-    this.element.querySelectorAll<HTMLButtonElement>('[data-open-tab]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const id = btn.dataset.openTab;
-        if (id) this.callbacks.onOpenTab(id);
-      });
-    });
+    if (d.openTab) return this.callbacks.onOpenTab(d.openTab);
+    if (d.removeTab) return this.callbacks.onRemoveRecent(d.removeTab);
+    if (d.openSample !== undefined) {
+      const sample = this.data.samples[Number(d.openSample)];
+      if (sample) this.callbacks.onOpenBuiltIn(sample);
+      return;
+    }
+    if (d.startWorkout) {
+      const workout = this.data.workouts.find((w) => w.id === d.startWorkout);
+      if (workout) this.callbacks.onStartWorkout(workout);
+      return;
+    }
+    if (d.deleteWorkout) return this.callbacks.onDeleteWorkout(d.deleteWorkout);
 
-    this.element.querySelectorAll<HTMLButtonElement>('[data-remove-tab]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const id = btn.dataset.removeTab;
-        if (id) this.callbacks.onRemoveRecent(id);
-      });
-    });
-
-    this.element.querySelectorAll<HTMLButtonElement>('[data-open-sample]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const idx = Number(btn.dataset.openSample);
-        const sample = this.data.samples[idx];
-        if (sample) this.callbacks.onOpenBuiltIn(sample);
-      });
-    });
-
-    this.element.querySelectorAll<HTMLButtonElement>('[data-start-workout]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const id = btn.dataset.startWorkout;
-        const workout = this.data.workouts.find((w) => w.id === id);
-        if (workout) this.callbacks.onStartWorkout(workout);
-      });
-    });
-
-    this.element.querySelectorAll<HTMLButtonElement>('[data-delete-workout]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const id = btn.dataset.deleteWorkout;
-        if (id) this.callbacks.onDeleteWorkout(id);
-      });
-    });
-  }
+    switch (d.action) {
+      case 'open-file':
+        this.callbacks.onOpenFileRequest();
+        break;
+      case 'toggle-theme':
+        this.callbacks.onToggleTheme();
+        break;
+      case 'open-about':
+        this.callbacks.onOpenAbout();
+        break;
+      case 'export-backup':
+        this.callbacks.onExportBackup();
+        break;
+      case 'import-backup':
+        this.callbacks.onImportBackup();
+        break;
+    }
+  };
 }

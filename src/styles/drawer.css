@@ -173,25 +173,14 @@
 }
 
 .stepper {
-  display: inline-flex;
-  align-items: center;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
   overflow: hidden;
 }
 
-.stepper button {
+.stepper > button {
   min-width: 36px;
   min-height: 36px;
   flex: 0 0 36px;
   font-weight: 700;
-  color: var(--text-secondary);
-}
-
-.stepper button:hover:not(:disabled) {
-  background: var(--surface-3);
-  color: var(--text-primary);
 }
 
 .stepper input {

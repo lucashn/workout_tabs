@@ -1,5 +1,5 @@
-import { idbDelete, idbGet, idbGetAll, idbGetAllByIndex, idbPut } from './db';
-import type { TabRecord, WorkoutRecord } from '../types/models';
+import { idbDelete, idbGet, idbGetAll, idbGetAllByIndex, idbPut, runTx } from './db';
+import type { TabMetadata, WorkoutRecord } from '../types/models';
 
 export async function saveWorkout(workout: WorkoutRecord): Promise<WorkoutRecord> {
   const record: WorkoutRecord = {
@@ -52,9 +52,12 @@ export async function deleteWorkout(id: string): Promise<{ cleanedOrphanTab: boo
 
   const remaining = await idbGetAllByIndex<WorkoutRecord>('workouts', 'byTabId', existing.tabId);
   if (remaining.length === 0) {
-    const tab = await idbGet<TabRecord>('tabs', existing.tabId);
+    const tab = await idbGet<TabMetadata>('tabs', existing.tabId);
     if (tab && !tab.inRecents) {
-      await idbDelete('tabs', existing.tabId);
+      await runTx(['tabs', 'tabBlobs'], 'readwrite', (tx) => {
+        tx.objectStore('tabs').delete(existing.tabId);
+        tx.objectStore('tabBlobs').delete(existing.tabId);
+      });
       return { cleanedOrphanTab: true };
     }
   }

@@ -256,4 +256,48 @@ describe('WorkoutEngine', () => {
     engine.onPlayerFinished();
     expect(engine.getState().status).toBe('completed');
   });
+
+  it('resets currentRepeat on stop() and restarts the current step with count-in on resume()', () => {
+    const adapter = createMockAdapter();
+    const engine = new WorkoutEngine(adapter);
+
+    engine.start(
+      makeWorkout({
+        startSpeed: 70,
+        targetSpeed: 100,
+        stepPercent: 10,
+        repeatsPerStep: 3,
+      })
+    );
+
+    // Advance to repeat 2/3
+    engine.onPlayerFinished();
+    expect(engine.getState().status).toBe('playing');
+    expect(engine.getState().currentRepeat).toBe(2);
+
+    // Stop resets to start of step and marks paused
+    vi.mocked(adapter.stop).mockClear();
+    vi.mocked(adapter.seekToTick).mockClear();
+    vi.mocked(adapter.setCountIn).mockClear();
+    vi.mocked(adapter.setLooping).mockClear();
+    vi.mocked(adapter.play).mockClear();
+
+    engine.stop();
+    expect(engine.getState().status).toBe('paused');
+    expect(engine.getState().currentSpeed).toBe(70);
+    expect(engine.getState().currentRepeat).toBe(1);
+    expect(engine.getState().isCountingIn).toBe(false);
+    expect(adapter.stop).toHaveBeenCalledTimes(1);
+    expect(adapter.seekToTick).toHaveBeenCalledWith(1000);
+
+    // Resume restarts the current step with mandatory count-in and looping re-enabled
+    engine.resume();
+    expect(engine.getState().status).toBe('playing');
+    expect(engine.getState().currentSpeed).toBe(70);
+    expect(engine.getState().currentRepeat).toBe(1);
+    expect(engine.getState().isCountingIn).toBe(true);
+    expect(adapter.setCountIn).toHaveBeenCalledWith(true);
+    expect(adapter.setLooping).toHaveBeenCalledWith(true);
+    expect(adapter.play).toHaveBeenCalledTimes(1);
+  });
 });

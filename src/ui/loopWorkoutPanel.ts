@@ -1,5 +1,6 @@
 import type { PlaybackBarRange, WorkoutRecord } from '../types/models';
 import { escapeHtml, formatRelativeDate } from '../utils/formatters';
+import { OverlayController } from './overlayPanel';
 
 export interface LoopWorkoutPanelState {
   tabId: string;
@@ -35,9 +36,9 @@ export interface LoopWorkoutPanelCallbacks {
 
 export class LoopWorkoutPanel {
   readonly element: HTMLElement;
-  private readonly panelEl: HTMLElement;
   private readonly titleEl: HTMLHeadingElement;
   private readonly bodyEl: HTMLDivElement;
+  private readonly overlay: OverlayController;
   private readonly callbacks: LoopWorkoutPanelCallbacks;
   private state: LoopWorkoutPanelState = {
     tabId: '',
@@ -60,13 +61,6 @@ export class LoopWorkoutPanel {
     metronomeEnabled: true,
     muteSelectedTrack: false,
   };
-  private isOpen = false;
-  private readonly handleKeyDown = (e: KeyboardEvent): void => {
-    if (e.key === 'Escape' && this.isOpen) {
-      e.preventDefault();
-      this.close();
-    }
-  };
 
   constructor(callbacks: LoopWorkoutPanelCallbacks) {
     this.callbacks = callbacks;
@@ -82,23 +76,13 @@ export class LoopWorkoutPanel {
       </div>
     `;
 
-    this.panelEl = this.element.querySelector('.modal-panel')!;
-    this.titleEl = this.element.querySelector('.panel-header h2')!;
-    this.bodyEl = this.element.querySelector('.panel-body')!;
+    const panelEl = this.element.querySelector<HTMLElement>('.modal-panel')!;
+    this.titleEl = this.element.querySelector<HTMLHeadingElement>('.panel-header h2')!;
+    this.bodyEl = this.element.querySelector<HTMLDivElement>('.panel-body')!;
+    this.overlay = new OverlayController(this.element, panelEl);
 
-    this.panelEl.addEventListener('animationend', () => {
-      this.panelEl.classList.remove('is-opening');
-    });
-
-    this.element.addEventListener('click', (e) => {
-      if (e.target === this.element) {
-        this.close();
-      }
-    });
-
-    this.element.querySelector('[data-action="close"]')?.addEventListener('click', () => {
-      this.close();
-    });
+    this.bodyEl.addEventListener('click', this.handleBodyClick);
+    this.bodyEl.addEventListener('input', this.handleBodyInput);
   }
 
   open(state: LoopWorkoutPanelState): void {
@@ -118,32 +102,30 @@ export class LoopWorkoutPanel {
       metronomeEnabled: true,
       muteSelectedTrack: false,
     };
-    this.isOpen = true;
-    this.element.classList.remove('hidden');
-    this.panelEl.classList.remove('is-opening');
-    void this.panelEl.offsetWidth;
-    this.panelEl.classList.add('is-opening');
+    this.overlay.open();
     this.renderBody();
     this.bodyEl.scrollTop = 0;
-    window.addEventListener('keydown', this.handleKeyDown);
   }
 
   getIsOpen(): boolean {
-    return this.isOpen;
+    return this.overlay.getIsOpen();
   }
 
   updateSavedWorkouts(workouts: WorkoutRecord[]): void {
     this.state = { ...this.state, savedWorkouts: workouts };
-    if (this.isOpen) {
+    if (this.overlay.getIsOpen()) {
       this.renderBody();
     }
   }
 
   close(): void {
-    this.isOpen = false;
-    this.panelEl.classList.remove('is-opening');
-    this.element.classList.add('hidden');
-    window.removeEventListener('keydown', this.handleKeyDown);
+    this.overlay.close();
+  }
+
+  destroy(): void {
+    this.bodyEl.removeEventListener('click', this.handleBodyClick);
+    this.bodyEl.removeEventListener('input', this.handleBodyInput);
+    this.overlay.destroy();
   }
 
   private sanitizeDraft(): WorkoutFormDraft {
@@ -200,7 +182,7 @@ export class LoopWorkoutPanel {
         <div class="range-grid">
           <div class="field-group">
             <label for="lw-start-bar">Compasso inicial (A)</label>
-            <div class="stepper">
+            <div class="stepper seg-control">
               <button type="button" data-step="startBar" data-delta="-1" title="Diminuir compasso inicial" aria-label="Diminuir compasso inicial">−</button>
               <input id="lw-start-bar" type="number" min="1" max="${s.barCount}" value="${d.startBar}" data-field="startBar" />
               <button type="button" data-step="startBar" data-delta="1" title="Aumentar compasso inicial" aria-label="Aumentar compasso inicial">+</button>
@@ -208,7 +190,7 @@ export class LoopWorkoutPanel {
           </div>
           <div class="field-group">
             <label for="lw-end-bar">Compasso final (B)</label>
-            <div class="stepper">
+            <div class="stepper seg-control">
               <button type="button" data-step="endBar" data-delta="-1" title="Diminuir compasso final" aria-label="Diminuir compasso final">−</button>
               <input id="lw-end-bar" type="number" min="1" max="${s.barCount}" value="${d.endBar}" data-field="endBar" />
               <button type="button" data-step="endBar" data-delta="1" title="Aumentar compasso final" aria-label="Aumentar compasso final">+</button>
@@ -299,7 +281,6 @@ export class LoopWorkoutPanel {
       </section>
     `;
 
-    this.bindBodyEvents();
     this.bodyEl.scrollTop = prevScroll;
   }
 
@@ -310,134 +291,127 @@ export class LoopWorkoutPanel {
     if (endInput) endInput.value = String(this.draft.endBar);
   }
 
-  private bindBodyEvents(): void {
-    this.bodyEl.querySelector('[data-action="set-a"]')?.addEventListener('click', () => {
-      this.draft.startBar = this.state.currentBar;
-      if (this.draft.endBar < this.draft.startBar) {
-        this.draft.endBar = this.draft.startBar;
-      }
+  private readonly handleBodyClick = (e: MouseEvent): void => {
+    const btn = e.target instanceof Element ? e.target.closest<HTMLButtonElement>('button') : null;
+    if (!btn) return;
+    const d = btn.dataset;
+
+    if (d.step) {
+      const field = d.step as 'startBar' | 'endBar';
+      const next = Math.max(1, Math.min(this.state.barCount, this.draft[field] + Number(d.delta)));
+      this.draft[field] = next;
+      if (field === 'startBar' && this.draft.endBar < next) this.draft.endBar = next;
+      if (field === 'endBar' && this.draft.startBar > next) this.draft.startBar = next;
       this.syncBarInputs();
-    });
+      return;
+    }
 
-    this.bodyEl.querySelector('[data-action="set-b"]')?.addEventListener('click', () => {
-      this.draft.endBar = this.state.currentBar;
-      if (this.draft.startBar > this.draft.endBar) {
-        this.draft.startBar = this.draft.endBar;
-      }
-      this.syncBarInputs();
-    });
-
-    this.bodyEl.querySelector('[data-action="apply-loop"]')?.addEventListener('click', () => {
-      const clean = this.sanitizeDraft();
-      this.draft = clean;
-      this.callbacks.onApplySimpleLoop(clean.startBar, clean.endBar);
-      this.close();
-    });
-
-    this.bodyEl.querySelector('[data-action="clear-loop"]')?.addEventListener('click', () => {
-      this.callbacks.onClearSimpleLoop();
-      this.close();
-    });
-
-    this.bodyEl.querySelectorAll<HTMLButtonElement>('[data-step]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const field = btn.dataset.step as 'startBar' | 'endBar';
-        const delta = Number(btn.dataset.delta);
-        const next = Math.max(1, Math.min(this.state.barCount, this.draft[field] + delta));
-        this.draft[field] = next;
-        if (field === 'startBar' && this.draft.endBar < next) this.draft.endBar = next;
-        if (field === 'endBar' && this.draft.startBar > next) this.draft.startBar = next;
-        this.syncBarInputs();
-      });
-    });
-
-    this.bodyEl.querySelectorAll<HTMLInputElement>('[data-field]').forEach((input) => {
-      input.addEventListener('input', () => {
-        const field = input.dataset.field as keyof WorkoutFormDraft;
-        if (field === 'name') {
-          this.draft.name = input.value;
-        } else if (
-          field === 'startBar' ||
-          field === 'endBar' ||
-          field === 'startSpeed' ||
-          field === 'targetSpeed' ||
-          field === 'stepPercent' ||
-          field === 'repeatsPerStep'
-        ) {
-          this.draft[field] = Number(input.value);
-        }
-      });
-    });
-
-    const metronomeToggle = this.bodyEl.querySelector<HTMLButtonElement>('[data-toggle="metronome"]');
-    metronomeToggle?.addEventListener('click', () => {
+    if (d.toggle === 'metronome') {
       this.draft.metronomeEnabled = !this.draft.metronomeEnabled;
-      metronomeToggle.classList.toggle('is-on', this.draft.metronomeEnabled);
-      metronomeToggle.setAttribute('aria-pressed', String(this.draft.metronomeEnabled));
-    });
+      btn.classList.toggle('is-on', this.draft.metronomeEnabled);
+      btn.setAttribute('aria-pressed', String(this.draft.metronomeEnabled));
+      return;
+    }
 
-    const muteToggle = this.bodyEl.querySelector<HTMLButtonElement>('[data-toggle="muteTrack"]');
-    muteToggle?.addEventListener('click', () => {
+    if (d.toggle === 'muteTrack') {
       this.draft.muteSelectedTrack = !this.draft.muteSelectedTrack;
-      muteToggle.classList.toggle('is-on', this.draft.muteSelectedTrack);
-      muteToggle.setAttribute('aria-pressed', String(this.draft.muteSelectedTrack));
-    });
+      btn.classList.toggle('is-on', this.draft.muteSelectedTrack);
+      btn.setAttribute('aria-pressed', String(this.draft.muteSelectedTrack));
+      return;
+    }
 
-    this.bodyEl.querySelector('[data-action="save-workout"]')?.addEventListener('click', () => {
-      const clean = this.sanitizeDraft();
-      this.draft = { ...clean, editingId: null };
-      this.callbacks.onSaveWorkout(clean);
-    });
+    if (d.runSaved) {
+      const w = this.state.savedWorkouts.find((x) => x.id === d.runSaved);
+      if (w) {
+        this.callbacks.onStartSavedWorkout(w);
+        this.close();
+      }
+      return;
+    }
 
-    this.bodyEl.querySelector('[data-action="start-workout"]')?.addEventListener('click', () => {
-      const clean = this.sanitizeDraft();
-      this.callbacks.onStartWorkout(clean);
-      this.close();
-    });
+    if (d.editSaved) {
+      const w = this.state.savedWorkouts.find((x) => x.id === d.editSaved);
+      if (w) {
+        this.draft = {
+          editingId: w.id,
+          name: w.name,
+          startBar: w.startBar,
+          endBar: w.endBar,
+          startSpeed: w.startSpeed,
+          targetSpeed: w.targetSpeed,
+          stepPercent: w.stepPercent,
+          repeatsPerStep: w.repeatsPerStep,
+          metronomeEnabled: w.metronomeEnabled,
+          muteSelectedTrack: w.muteSelectedTrack,
+        };
+        this.renderBody();
+      }
+      return;
+    }
 
-    this.bodyEl.querySelector('[data-action="cancel-edit"]')?.addEventListener('click', () => {
-      this.draft = { ...this.draft, editingId: null };
-      this.renderBody();
-    });
+    if (d.delSaved) {
+      this.callbacks.onDeleteSavedWorkout(d.delSaved);
+      return;
+    }
 
-    this.bodyEl.querySelectorAll<HTMLButtonElement>('[data-run-saved]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const id = btn.dataset.runSaved;
-        const w = this.state.savedWorkouts.find((x) => x.id === id);
-        if (w) {
-          this.callbacks.onStartSavedWorkout(w);
-          this.close();
-        }
-      });
-    });
+    switch (d.action) {
+      case 'set-a':
+        this.draft.startBar = this.state.currentBar;
+        if (this.draft.endBar < this.draft.startBar) this.draft.endBar = this.draft.startBar;
+        this.syncBarInputs();
+        break;
+      case 'set-b':
+        this.draft.endBar = this.state.currentBar;
+        if (this.draft.startBar > this.draft.endBar) this.draft.startBar = this.draft.endBar;
+        this.syncBarInputs();
+        break;
+      case 'apply-loop': {
+        const clean = this.sanitizeDraft();
+        this.draft = clean;
+        this.callbacks.onApplySimpleLoop(clean.startBar, clean.endBar);
+        this.close();
+        break;
+      }
+      case 'clear-loop':
+        this.callbacks.onClearSimpleLoop();
+        this.close();
+        break;
+      case 'save-workout': {
+        const clean = this.sanitizeDraft();
+        this.draft = { ...clean, editingId: null };
+        this.callbacks.onSaveWorkout(clean);
+        break;
+      }
+      case 'start-workout': {
+        const clean = this.sanitizeDraft();
+        this.callbacks.onStartWorkout(clean);
+        this.close();
+        break;
+      }
+      case 'cancel-edit':
+        this.draft = { ...this.draft, editingId: null };
+        this.renderBody();
+        break;
+    }
+  };
 
-    this.bodyEl.querySelectorAll<HTMLButtonElement>('[data-edit-saved]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const id = btn.dataset.editSaved;
-        const w = this.state.savedWorkouts.find((x) => x.id === id);
-        if (w) {
-          this.draft = {
-            editingId: w.id,
-            name: w.name,
-            startBar: w.startBar,
-            endBar: w.endBar,
-            startSpeed: w.startSpeed,
-            targetSpeed: w.targetSpeed,
-            stepPercent: w.stepPercent,
-            repeatsPerStep: w.repeatsPerStep,
-            metronomeEnabled: w.metronomeEnabled,
-            muteSelectedTrack: w.muteSelectedTrack,
-          };
-          this.renderBody();
-        }
-      });
-    });
+  private readonly handleBodyInput = (e: Event): void => {
+    const input = e.target;
+    if (!(input instanceof HTMLInputElement)) return;
+    const field = input.dataset.field as keyof WorkoutFormDraft | undefined;
+    if (!field) return;
 
-    this.bodyEl.querySelectorAll<HTMLButtonElement>('[data-del-saved]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const id = btn.dataset.delSaved;
-        if (id) this.callbacks.onDeleteSavedWorkout(id);
-      });
-    });
-  }
+    if (field === 'name') {
+      this.draft.name = input.value;
+    } else if (
+      field === 'startBar' ||
+      field === 'endBar' ||
+      field === 'startSpeed' ||
+      field === 'targetSpeed' ||
+      field === 'stepPercent' ||
+      field === 'repeatsPerStep'
+    ) {
+      this.draft[field] = Number(input.value);
+    }
+  };
 }

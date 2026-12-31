@@ -1,4 +1,4 @@
-import { idbDelete, idbGet, idbGetAll, idbGetAllByIndex, idbPut } from './db';
+import { idbGet, idbGetAll, idbGetAllByIndex, idbPut, runTx } from './db';
 import { sha256Hex } from './hash';
 import type { TabFormat, TabMetadata, TabRecord, TrackSummary, WorkoutRecord } from '../types/models';
 
@@ -14,71 +14,80 @@ export interface SaveTabInput {
   isBuiltIn?: boolean;
 }
 
-function toMetadata(tab: TabRecord): TabMetadata {
-  const { data: _data, ...meta } = tab;
-  return meta;
+export interface TabBlobRecord {
+  id: string;
+  data: ArrayBuffer;
 }
 
 export async function saveTab(input: SaveTabInput): Promise<TabRecord> {
   const id = await sha256Hex(input.data);
   const now = Date.now();
-  const existing = await idbGet<TabRecord>('tabs', id);
+  const dataCopy = input.data.slice(0);
+  const existing = await idbGet<TabMetadata>('tabs', id);
 
-  if (existing) {
-    const updated: TabRecord = {
-      ...existing,
-      fileName: input.fileName || existing.fileName,
-      title: input.title || existing.title,
-      artist: input.artist || existing.artist,
-      album: input.album || existing.album,
-      tracks: input.tracks.length > 0 ? input.tracks : existing.tracks,
-      barCount: input.barCount > 0 ? input.barCount : existing.barCount,
-      inRecents: true,
-      lastOpenedAt: now,
-      isBuiltIn: existing.isBuiltIn ?? input.isBuiltIn,
-    };
-    await idbPut('tabs', updated);
-    return updated;
-  }
+  const meta: TabMetadata = existing
+    ? {
+        ...existing,
+        fileName: input.fileName || existing.fileName,
+        title: input.title || existing.title,
+        artist: input.artist || existing.artist,
+        album: input.album || existing.album,
+        tracks: input.tracks.length > 0 ? input.tracks : existing.tracks,
+        barCount: input.barCount > 0 ? input.barCount : existing.barCount,
+        inRecents: true,
+        lastOpenedAt: now,
+        isBuiltIn: existing.isBuiltIn ?? input.isBuiltIn,
+      }
+    : {
+        id,
+        fileName: input.fileName,
+        format: input.format,
+        title: input.title || input.fileName.replace(/\.[^.]+$/, ''),
+        artist: input.artist || '',
+        album: input.album || '',
+        tracks: input.tracks,
+        barCount: input.barCount,
+        inRecents: true,
+        lastOpenedAt: now,
+        createdAt: now,
+        isBuiltIn: input.isBuiltIn,
+      };
 
-  const record: TabRecord = {
-    id,
-    fileName: input.fileName,
-    format: input.format,
-    title: input.title || input.fileName.replace(/\.[^.]+$/, ''),
-    artist: input.artist || '',
-    album: input.album || '',
-    tracks: input.tracks,
-    barCount: input.barCount,
-    data: input.data.slice(0),
-    inRecents: true,
-    lastOpenedAt: now,
-    createdAt: now,
-    isBuiltIn: input.isBuiltIn,
-  };
-  await idbPut('tabs', record);
-  return record;
+  await runTx(['tabs', 'tabBlobs'], 'readwrite', (tx) => {
+    tx.objectStore('tabs').put(meta);
+    tx.objectStore('tabBlobs').put({ id, data: dataCopy } satisfies TabBlobRecord);
+  });
+
+  return { ...meta, data: dataCopy };
 }
 
 export async function getTabById(id: string): Promise<TabRecord | undefined> {
-  return idbGet<TabRecord>('tabs', id);
-}
+  const [rawMeta, blob] = await Promise.all([
+    idbGet<TabMetadata & { data?: ArrayBuffer }>('tabs', id),
+    idbGet<TabBlobRecord>('tabBlobs', id),
+  ]);
+  if (!rawMeta) return undefined;
 
-export async function listRecentTabs(): Promise<TabMetadata[]> {
-  const all = await idbGetAll<TabRecord>('tabs');
-  return all
-    .filter((tab) => tab.inRecents)
-    .sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)
-    .map(toMetadata);
+  const { data: legacyData, ...meta } = rawMeta;
+  const data = blob?.data ?? legacyData;
+  if (!data) return undefined;
+
+  return { ...meta, data };
 }
 
 export async function listAllTabMetadata(): Promise<TabMetadata[]> {
-  const all = await idbGetAll<TabRecord>('tabs');
-  return all.map(toMetadata);
+  return idbGetAll<TabMetadata>('tabs');
+}
+
+export async function listRecentTabs(): Promise<TabMetadata[]> {
+  const all = await listAllTabMetadata();
+  return all
+    .filter((tab) => tab.inRecents)
+    .sort((a, b) => b.lastOpenedAt - a.lastOpenedAt);
 }
 
 export async function touchTab(id: string): Promise<void> {
-  const existing = await idbGet<TabRecord>('tabs', id);
+  const existing = await idbGet<TabMetadata>('tabs', id);
   if (!existing) return;
   await idbPut('tabs', {
     ...existing,
@@ -89,9 +98,9 @@ export async function touchTab(id: string): Promise<void> {
 
 export async function updateTabMetadata(
   id: string,
-  meta: Partial<Pick<TabRecord, 'title' | 'artist' | 'album' | 'tracks' | 'barCount'>>
+  meta: Partial<Pick<TabMetadata, 'title' | 'artist' | 'album' | 'tracks' | 'barCount'>>
 ): Promise<void> {
-  const existing = await idbGet<TabRecord>('tabs', id);
+  const existing = await idbGet<TabMetadata>('tabs', id);
   if (!existing) return;
   await idbPut('tabs', {
     ...existing,
@@ -100,7 +109,7 @@ export async function updateTabMetadata(
 }
 
 export async function removeFromRecents(id: string): Promise<{ deletedBinary: boolean }> {
-  const existing = await idbGet<TabRecord>('tabs', id);
+  const existing = await idbGet<TabMetadata>('tabs', id);
   if (!existing) return { deletedBinary: false };
 
   const linkedWorkouts = await idbGetAllByIndex<WorkoutRecord>('workouts', 'byTabId', id);
@@ -112,6 +121,9 @@ export async function removeFromRecents(id: string): Promise<{ deletedBinary: bo
     return { deletedBinary: false };
   }
 
-  await idbDelete('tabs', id);
+  await runTx(['tabs', 'tabBlobs'], 'readwrite', (tx) => {
+    tx.objectStore('tabs').delete(id);
+    tx.objectStore('tabBlobs').delete(id);
+  });
   return { deletedBinary: true };
 }

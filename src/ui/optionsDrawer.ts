@@ -7,6 +7,7 @@ import type {
   TrackMixerState,
 } from '../types/models';
 import { escapeHtml } from '../utils/formatters';
+import { OverlayController } from './overlayPanel';
 
 export interface OptionsDrawerState {
   notationProfile: NotationProfile;
@@ -44,17 +45,10 @@ export interface OptionsDrawerCallbacks {
 
 export class OptionsDrawer {
   readonly element: HTMLElement;
-  private readonly panelEl: HTMLElement;
   private readonly bodyEl: HTMLDivElement;
+  private readonly overlay: OverlayController;
   private readonly callbacks: OptionsDrawerCallbacks;
   private state: OptionsDrawerState;
-  private isOpen = false;
-  private readonly handleKeyDown = (e: KeyboardEvent): void => {
-    if (e.key === 'Escape' && this.isOpen) {
-      e.preventDefault();
-      this.close();
-    }
-  };
 
   constructor(initialState: OptionsDrawerState, callbacks: OptionsDrawerCallbacks) {
     this.state = initialState;
@@ -72,40 +66,24 @@ export class OptionsDrawer {
       </aside>
     `;
 
-    this.panelEl = this.element.querySelector('.drawer-panel')!;
-    this.bodyEl = this.element.querySelector('.panel-body')!;
+    const panelEl = this.element.querySelector<HTMLElement>('.drawer-panel')!;
+    this.bodyEl = this.element.querySelector<HTMLDivElement>('.panel-body')!;
+    this.overlay = new OverlayController(this.element, panelEl, () => this.callbacks.onClose());
 
-    this.panelEl.addEventListener('animationend', () => {
-      this.panelEl.classList.remove('is-opening');
-    });
-
-    this.element.addEventListener('click', (e) => {
-      if (e.target === this.element) {
-        this.close();
-      }
-    });
-
-    this.element.querySelector('[data-action="close"]')?.addEventListener('click', () => {
-      this.close();
-    });
+    this.bodyEl.addEventListener('click', this.handleBodyClick);
+    this.bodyEl.addEventListener('input', this.handleBodyInput);
   }
 
   open(state: OptionsDrawerState): void {
     this.state = state;
-    this.isOpen = true;
-    this.element.classList.remove('hidden');
-    this.panelEl.classList.remove('is-opening');
-    // Force reflow so opening animation triggers cleanly only when opening
-    void this.panelEl.offsetWidth;
-    this.panelEl.classList.add('is-opening');
+    this.overlay.open();
     this.renderBody();
     this.bodyEl.scrollTop = 0;
-    window.addEventListener('keydown', this.handleKeyDown);
   }
 
   update(state: OptionsDrawerState): void {
     this.state = state;
-    if (this.isOpen) {
+    if (this.overlay.getIsOpen()) {
       const prevScroll = this.bodyEl.scrollTop;
       this.renderBody();
       this.bodyEl.scrollTop = prevScroll;
@@ -113,15 +91,17 @@ export class OptionsDrawer {
   }
 
   close(): void {
-    this.isOpen = false;
-    this.panelEl.classList.remove('is-opening');
-    this.element.classList.add('hidden');
-    window.removeEventListener('keydown', this.handleKeyDown);
-    this.callbacks.onClose();
+    this.overlay.close();
   }
 
   getIsOpen(): boolean {
-    return this.isOpen;
+    return this.overlay.getIsOpen();
+  }
+
+  destroy(): void {
+    this.bodyEl.removeEventListener('click', this.handleBodyClick);
+    this.bodyEl.removeEventListener('input', this.handleBodyInput);
+    this.overlay.destroy();
   }
 
   private renderBody(): void {
@@ -152,7 +132,7 @@ export class OptionsDrawer {
           <span class="setting-label">
             Transposição
           </span>
-          <div class="stepper">
+          <div class="stepper seg-control">
             <button type="button" data-transpose="-1" title="Transpor áudio 1 semitom abaixo" aria-label="Diminuir semitom">−</button>
             <span class="stepper-val">${s.transposeSemitones > 0 ? `+${s.transposeSemitones}` : s.transposeSemitones}</span>
             <button type="button" data-transpose="1" title="Transpor áudio 1 semitom acima" aria-label="Aumentar semitom">+</button>
@@ -261,99 +241,62 @@ export class OptionsDrawer {
         </div>
       </section>
     `;
-
-    this.bindBodyEvents();
   }
 
-  private bindBodyEvents(): void {
-    this.bodyEl.querySelectorAll<HTMLButtonElement>('[data-notation]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const profile = btn.dataset.notation as NotationProfile;
-        if (profile) this.callbacks.onNotationProfileChange(profile);
-      });
-    });
+  private readonly handleBodyClick = (e: MouseEvent): void => {
+    const target = e.target instanceof Element ? e.target.closest<HTMLButtonElement>('button') : null;
+    if (!target) return;
 
-    this.bodyEl.querySelectorAll<HTMLButtonElement>('[data-layout]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const mode = btn.dataset.layout as PlayerLayoutMode;
-        if (mode) this.callbacks.onLayoutModeChange(mode);
-      });
-    });
+    const d = target.dataset;
+    if (d.notation) return this.callbacks.onNotationProfileChange(d.notation as NotationProfile);
+    if (d.layout) return this.callbacks.onLayoutModeChange(d.layout as PlayerLayoutMode);
+    if (d.labelMode) return this.callbacks.onFretboardLabelModeChange(d.labelMode as FretboardLabelMode);
+    if (d.themeChoice) return this.callbacks.onThemeChange(d.themeChoice as ThemeMode);
+    if (d.transpose) {
+      const next = Math.max(-12, Math.min(12, this.state.transposeSemitones + Number(d.transpose)));
+      return this.callbacks.onTransposeChange(next);
+    }
+    if (d.mute !== undefined) return this.callbacks.onTrackMuteToggle(Number(d.mute));
+    if (d.solo !== undefined) return this.callbacks.onTrackSoloToggle(Number(d.solo));
+    if (d.action === 'import-sf') return this.callbacks.onImportSoundFont();
+    if (d.action === 'reset-sf') return this.callbacks.onResetSoundFont();
 
-    this.bodyEl.querySelector('[data-toggle="chords"]')?.addEventListener('click', () => {
-      this.callbacks.onChordDiagramsChange(!this.state.chordDiagrams);
-    });
-    this.bodyEl.querySelector('[data-toggle="lyrics"]')?.addEventListener('click', () => {
-      this.callbacks.onLyricsChange(!this.state.lyrics);
-    });
-    this.bodyEl.querySelector('[data-toggle="metronome"]')?.addEventListener('click', () => {
-      this.callbacks.onMetronomeChange(!this.state.metronomeEnabled);
-    });
-    this.bodyEl.querySelector('[data-toggle="countin"]')?.addEventListener('click', () => {
-      this.callbacks.onCountInChange(!this.state.countInEnabled);
-    });
-    this.bodyEl.querySelector('[data-toggle="fretboard"]')?.addEventListener('click', () => {
-      this.callbacks.onFretboardVisibleChange(!this.state.preferences.fretboardVisible);
-    });
-    this.bodyEl.querySelector('[data-toggle="lefthanded"]')?.addEventListener('click', () => {
-      this.callbacks.onFretboardLeftHandedChange(!this.state.preferences.fretboardLeftHanded);
-    });
+    switch (d.toggle) {
+      case 'chords':
+        this.callbacks.onChordDiagramsChange(!this.state.chordDiagrams);
+        break;
+      case 'lyrics':
+        this.callbacks.onLyricsChange(!this.state.lyrics);
+        break;
+      case 'metronome':
+        this.callbacks.onMetronomeChange(!this.state.metronomeEnabled);
+        break;
+      case 'countin':
+        this.callbacks.onCountInChange(!this.state.countInEnabled);
+        break;
+      case 'fretboard':
+        this.callbacks.onFretboardVisibleChange(!this.state.preferences.fretboardVisible);
+        break;
+      case 'lefthanded':
+        this.callbacks.onFretboardLeftHandedChange(!this.state.preferences.fretboardLeftHanded);
+        break;
+    }
+  };
 
-    this.bodyEl.querySelectorAll<HTMLButtonElement>('[data-transpose]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const delta = Number(btn.dataset.transpose);
-        const next = Math.max(-12, Math.min(12, this.state.transposeSemitones + delta));
-        this.callbacks.onTransposeChange(next);
-      });
-    });
+  private readonly handleBodyInput = (e: Event): void => {
+    const input = e.target;
+    if (!(input instanceof HTMLInputElement)) return;
 
-    this.bodyEl.querySelectorAll<HTMLButtonElement>('[data-mute]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.callbacks.onTrackMuteToggle(Number(btn.dataset.mute));
-      });
-    });
-
-    this.bodyEl.querySelectorAll<HTMLButtonElement>('[data-solo]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.callbacks.onTrackSoloToggle(Number(btn.dataset.solo));
-      });
-    });
-
-    const masterVolInput = this.bodyEl.querySelector<HTMLInputElement>('[data-role="master-volume"]');
-    const masterVolLabel = this.bodyEl.querySelector<HTMLElement>('[data-role="master-vol-label"]');
-    masterVolInput?.addEventListener('input', () => {
-      const value = Number(masterVolInput.value);
-      if (masterVolLabel) {
-        masterVolLabel.textContent = `${Math.round(value * 100)}%`;
-      }
+    if (input.dataset.role === 'master-volume') {
+      const value = Number(input.value);
+      const label = this.bodyEl.querySelector<HTMLElement>('[data-role="master-vol-label"]');
+      if (label) label.textContent = `${Math.round(value * 100)}%`;
       this.callbacks.onMasterVolumeChange(value);
-    });
+      return;
+    }
 
-    this.bodyEl.querySelectorAll<HTMLInputElement>('[data-volume]').forEach((input) => {
-      input.addEventListener('input', () => {
-        this.callbacks.onTrackVolumeChange(Number(input.dataset.volume), Number(input.value));
-      });
-    });
-
-    this.bodyEl.querySelectorAll<HTMLButtonElement>('[data-label-mode]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const mode = btn.dataset.labelMode as FretboardLabelMode;
-        if (mode) this.callbacks.onFretboardLabelModeChange(mode);
-      });
-    });
-
-    this.bodyEl.querySelectorAll<HTMLButtonElement>('[data-theme-choice]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const theme = btn.dataset.themeChoice as ThemeMode;
-        if (theme) this.callbacks.onThemeChange(theme);
-      });
-    });
-
-    this.bodyEl.querySelector('[data-action="import-sf"]')?.addEventListener('click', () => {
-      this.callbacks.onImportSoundFont();
-    });
-    this.bodyEl.querySelector('[data-action="reset-sf"]')?.addEventListener('click', () => {
-      this.callbacks.onResetSoundFont();
-    });
-  }
+    if (input.dataset.volume !== undefined) {
+      this.callbacks.onTrackVolumeChange(Number(input.dataset.volume), Number(input.value));
+    }
+  };
 }

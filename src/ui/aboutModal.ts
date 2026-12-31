@@ -1,13 +1,8 @@
+import { OverlayController } from './overlayPanel';
+
 export class AboutModal {
   readonly element: HTMLElement;
-  private readonly panelEl: HTMLElement;
-  private isOpen = false;
-  private readonly handleKeyDown = (e: KeyboardEvent) => {
-    if (e.key === 'Escape' && this.isOpen) {
-      e.preventDefault();
-      this.close();
-    }
-  };
+  private readonly overlay: OverlayController;
 
   constructor() {
     this.element = document.createElement('div');
@@ -73,35 +68,19 @@ export class AboutModal {
       </div>
     `;
 
-    this.panelEl = this.element.querySelector('.modal-panel')!;
-    this.panelEl.addEventListener('animationend', () => {
-      this.panelEl.classList.remove('is-opening');
-    });
-
-    this.element.addEventListener('click', (e) => {
-      if (e.target === this.element) {
-        this.close();
-      }
-    });
-
-    this.element.querySelectorAll('[data-action="close"]').forEach((btn) => {
-      btn.addEventListener('click', () => this.close());
-    });
+    const panelEl = this.element.querySelector<HTMLElement>('.modal-panel')!;
+    this.overlay = new OverlayController(this.element, panelEl);
   }
 
   open(): void {
-    this.isOpen = true;
-    this.element.classList.remove('hidden');
-    this.panelEl.classList.remove('is-opening');
-    void this.panelEl.offsetWidth;
-    this.panelEl.classList.add('is-opening');
-    window.addEventListener('keydown', this.handleKeyDown);
+    this.overlay.open();
   }
 
   close(): void {
-    this.isOpen = false;
-    this.panelEl.classList.remove('is-opening');
-    this.element.classList.add('hidden');
-    window.removeEventListener('keydown', this.handleKeyDown);
+    this.overlay.close();
+  }
+
+  destroy(): void {
+    this.overlay.destroy();
   }
 }

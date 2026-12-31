@@ -1,7 +1,7 @@
 export const DB_NAME = 'workout-tabs-db';
-export const DB_VERSION = 1;
+export const DB_VERSION = 2;
 
-export type StoreName = 'tabs' | 'workouts' | 'assets';
+export type StoreName = 'tabs' | 'tabBlobs' | 'workouts' | 'assets';
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -11,24 +11,64 @@ function openDatabase(): Promise<IDBDatabase> {
   dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
 
-    request.onupgradeneeded = () => {
+    request.onupgradeneeded = (event) => {
       const db = request.result;
-      if (!db.objectStoreNames.contains('tabs')) {
-        db.createObjectStore('tabs', { keyPath: 'id' });
-      }
+      const tx = request.transaction!;
+
+      const tabsStore = db.objectStoreNames.contains('tabs')
+        ? tx.objectStore('tabs')
+        : db.createObjectStore('tabs', { keyPath: 'id' });
+
+      const tabBlobsStore = db.objectStoreNames.contains('tabBlobs')
+        ? tx.objectStore('tabBlobs')
+        : db.createObjectStore('tabBlobs', { keyPath: 'id' });
+
       if (!db.objectStoreNames.contains('workouts')) {
         const workoutsStore = db.createObjectStore('workouts', { keyPath: 'id' });
         workoutsStore.createIndex('byTabId', 'tabId', { unique: false });
       }
+
       if (!db.objectStoreNames.contains('assets')) {
         db.createObjectStore('assets', { keyPath: 'key' });
       }
+
+      // Migrate v1 -> v2: move binary `data` out of `tabs` into `tabBlobs`
+      if (event.oldVersion > 0 && event.oldVersion < 2) {
+        const cursorReq = tabsStore.openCursor();
+        cursorReq.onsuccess = () => {
+          const cursor = cursorReq.result;
+          if (!cursor) return;
+          const record = cursor.value as Record<string, unknown>;
+          if (record && record.data) {
+            tabBlobsStore.put({ id: record.id, data: record.data });
+            const { data: _data, ...meta } = record;
+            cursor.update(meta);
+          }
+          cursor.continue();
+        };
+      }
     };
 
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onclose = () => {
+        dbPromise = null;
+      };
+      db.onversionchange = () => {
+        db.close();
+        dbPromise = null;
+      };
+      resolve(db);
+    };
+
     request.onerror = () => {
       dbPromise = null;
       reject(request.error ?? new Error('Falha ao abrir IndexedDB'));
+    };
+
+    request.onblocked = () => {
+      dbPromise = null;
+      reject(new Error('IndexedDB bloqueado por outra aba.'));
     };
   });
 
@@ -47,24 +87,57 @@ export async function resetDbConnection(): Promise<void> {
   }
 }
 
-export async function idbGet<T>(storeName: StoreName, key: IDBValidKey): Promise<T | undefined> {
+export async function runTx<T>(
+  stores: StoreName | StoreName[],
+  mode: IDBTransactionMode,
+  executor: (tx: IDBTransaction) => IDBRequest<T> | void
+): Promise<T> {
   const db = await openDatabase();
-  return new Promise<T | undefined>((resolve, reject) => {
-    const tx = db.transaction(storeName, 'readonly');
-    const req = tx.objectStore(storeName).get(key);
-    req.onsuccess = () => resolve(req.result as T | undefined);
-    req.onerror = () => reject(req.error);
+  return new Promise<T>((resolve, reject) => {
+    const tx = db.transaction(stores, mode);
+    let result: T;
+    let settled = false;
+
+    const fail = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      reject(err ?? new Error('Erro na transação IndexedDB'));
+    };
+
+    tx.oncomplete = () => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+    tx.onerror = () => fail(tx.error);
+    tx.onabort = () => fail(tx.error ?? new Error('Transação IndexedDB abortada'));
+
+    try {
+      const req = executor(tx);
+      if (req) {
+        req.onsuccess = () => {
+          result = req.result;
+        };
+        req.onerror = () => fail(req.error);
+      }
+    } catch (err) {
+      fail(err);
+      try {
+        tx.abort();
+      } catch {
+        // ignore abort error
+      }
+    }
   });
 }
 
+export function idbGet<T>(storeName: StoreName, key: IDBValidKey): Promise<T | undefined> {
+  return runTx<T | undefined>(storeName, 'readonly', (tx) => tx.objectStore(storeName).get(key));
+}
+
 export async function idbGetAll<T>(storeName: StoreName): Promise<T[]> {
-  const db = await openDatabase();
-  return new Promise<T[]>((resolve, reject) => {
-    const tx = db.transaction(storeName, 'readonly');
-    const req = tx.objectStore(storeName).getAll();
-    req.onsuccess = () => resolve((req.result as T[]) ?? []);
-    req.onerror = () => reject(req.error);
-  });
+  const res = await runTx<T[]>(storeName, 'readonly', (tx) => tx.objectStore(storeName).getAll());
+  return res ?? [];
 }
 
 export async function idbGetAllByIndex<T>(
@@ -72,31 +145,20 @@ export async function idbGetAllByIndex<T>(
   indexName: string,
   query: IDBValidKey
 ): Promise<T[]> {
-  const db = await openDatabase();
-  return new Promise<T[]>((resolve, reject) => {
-    const tx = db.transaction(storeName, 'readonly');
-    const req = tx.objectStore(storeName).index(indexName).getAll(query);
-    req.onsuccess = () => resolve((req.result as T[]) ?? []);
-    req.onerror = () => reject(req.error);
-  });
+  const res = await runTx<T[]>(storeName, 'readonly', (tx) =>
+    tx.objectStore(storeName).index(indexName).getAll(query)
+  );
+  return res ?? [];
 }
 
 export async function idbPut<T>(storeName: StoreName, value: T): Promise<void> {
-  const db = await openDatabase();
-  return new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(storeName, 'readwrite');
-    const req = tx.objectStore(storeName).put(value);
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error);
+  await runTx(storeName, 'readwrite', (tx) => {
+    tx.objectStore(storeName).put(value);
   });
 }
 
 export async function idbDelete(storeName: StoreName, key: IDBValidKey): Promise<void> {
-  const db = await openDatabase();
-  return new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(storeName, 'readwrite');
-    const req = tx.objectStore(storeName).delete(key);
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error);
+  await runTx(storeName, 'readwrite', (tx) => {
+    tx.objectStore(storeName).delete(key);
   });
 }

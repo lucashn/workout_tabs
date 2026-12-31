@@ -197,6 +197,26 @@ select:focus-visible {
   border-color: var(--border-strong);
 }
 
+.seg-control {
+  display: inline-flex;
+  align-items: center;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.seg-control > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+}
+
+.seg-control > button:hover:not(:disabled) {
+  background: var(--surface-3);
+  color: var(--text-primary);
+}
+
 .toast-container {
   position: fixed;
   bottom: 84px;
