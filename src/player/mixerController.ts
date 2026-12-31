@@ -39,21 +39,29 @@ export class MixerController {
     return this.states.map((s) => ({ ...s }));
   }
 
-  setTrackVolume(trackIndex: number, volume: number): void {
-    const clamped = Math.max(0, Math.min(1, volume));
+  private withTrack(
+    trackIndex: number,
+    fn: (state: TrackMixerState, track: alphaTab.model.Track) => void
+  ): void {
     const state = this.states[trackIndex];
     const track = this.tracks[trackIndex];
     if (!state || !track) return;
-    state.volume = clamped;
-    this.getApi()?.changeTrackVolume([track], clamped);
+    fn(state, track);
+  }
+
+  setTrackVolume(trackIndex: number, volume: number): void {
+    const clamped = Math.max(0, Math.min(1, volume));
+    this.withTrack(trackIndex, (state, track) => {
+      state.volume = clamped;
+      this.getApi()?.changeTrackVolume([track], clamped);
+    });
   }
 
   setTrackMute(trackIndex: number, muted: boolean): void {
-    const state = this.states[trackIndex];
-    const track = this.tracks[trackIndex];
-    if (!state || !track) return;
-    state.mute = muted;
-    this.getApi()?.changeTrackMute([track], muted);
+    this.withTrack(trackIndex, (state, track) => {
+      state.mute = muted;
+      this.getApi()?.changeTrackMute([track], muted);
+    });
   }
 
   toggleTrackMute(trackIndex: number): boolean {
@@ -64,11 +72,10 @@ export class MixerController {
   }
 
   setTrackSolo(trackIndex: number, solo: boolean): void {
-    const state = this.states[trackIndex];
-    const track = this.tracks[trackIndex];
-    if (!state || !track) return;
-    state.solo = solo;
-    this.getApi()?.changeTrackSolo([track], solo);
+    this.withTrack(trackIndex, (state, track) => {
+      state.solo = solo;
+      this.getApi()?.changeTrackSolo([track], solo);
+    });
   }
 
   toggleTrackSolo(trackIndex: number): boolean {

@@ -123,23 +123,31 @@ export class FretboardView {
     labelMode: FretboardLabelMode;
     leftHanded: boolean;
   }): void {
-    this.visible = opts.visible;
+    const becameVisible = !this.visible && opts.visible;
     const labelChanged = this.labelMode !== opts.labelMode;
     const handChanged = this.leftHanded !== opts.leftHanded;
+    this.visible = opts.visible;
     this.labelMode = opts.labelMode;
     this.leftHanded = opts.leftHanded;
 
     this.updateVisibility();
 
-    if (this.info && this.info.hasFrets) {
-      if (handChanged) {
-        this.renderedBarKey = '';
-        this.renderStatic(this.info);
-        this.renderBarNotes(this.lastPositions, true);
-      } else if (labelChanged) {
-        this.renderedBarKey = '';
-        this.renderBarNotes(this.lastPositions, false);
-      }
+    if (handChanged) {
+      this.renderedStaticKey = '';
+      this.renderedBarKey = '';
+    } else if (labelChanged) {
+      this.renderedBarKey = '';
+    }
+
+    if (!this.visible || !this.info?.hasFrets) return;
+
+    if (handChanged || becameVisible) {
+      this.renderStatic(this.info);
+    }
+    if (handChanged) {
+      this.renderBarNotes(this.lastPositions, true);
+    } else if (labelChanged) {
+      this.renderBarNotes(this.lastPositions, false);
     }
   }
 

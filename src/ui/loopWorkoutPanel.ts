@@ -123,6 +123,9 @@ export class LoopWorkoutPanel {
 
   updateSavedWorkouts(workouts: WorkoutRecord[]): void {
     this.state = { ...this.state, savedWorkouts: workouts };
+    if (this.draft.editingId && !workouts.some((w) => w.id === this.draft.editingId)) {
+      this.draft = { ...this.draft, editingId: null };
+    }
     if (this.overlay.getIsOpen()) {
       this.renderBody();
     }

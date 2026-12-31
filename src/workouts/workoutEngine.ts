@@ -3,9 +3,12 @@ import type { WorkoutRecord } from '../types/models';
 export interface WorkoutPlayerAdapter {
   setTrack(trackIndex: number): void;
   setBarRange(startBar: number, endBar: number): { startTick: number; endTick: number };
+  clearBarRange(): void;
   setPlaybackSpeed(ratio: number): void;
+  getPlaybackSpeed(): number;
   setLooping(enabled: boolean): void;
   setMetronome(enabled: boolean): void;
+  getMetronome(): boolean;
   setCountIn(enabled: boolean): void;
   setTrackMute(trackIndex: number, muted: boolean): void;
   seekToTick(tick: number): void;
@@ -112,6 +115,8 @@ export class WorkoutEngine {
   private endTick = 0;
   private handlingFinish = false;
   private stoppedAtStepStart = false;
+  private prevMetronomeEnabled = false;
+  private prevPlaybackSpeed = 1;
 
   constructor(adapter: WorkoutPlayerAdapter, callbacks: WorkoutEngineCallbacks = {}) {
     this.adapter = adapter;
@@ -123,6 +128,10 @@ export class WorkoutEngine {
   }
 
   start(workout: WorkoutRecord): void {
+    if (this.state.status === 'idle') {
+      this.prevMetronomeEnabled = this.adapter.getMetronome();
+      this.prevPlaybackSpeed = this.adapter.getPlaybackSpeed();
+    }
     this.steps = buildSpeedSteps(workout.startSpeed, workout.targetSpeed, workout.stepPercent);
     this.handlingFinish = false;
     this.stoppedAtStepStart = false;
@@ -254,8 +263,11 @@ export class WorkoutEngine {
     if (this.state.status === 'idle') return;
     const prevWorkout = this.state.workout;
     this.adapter.stop();
+    this.adapter.clearBarRange();
     this.adapter.setLooping(false);
     this.adapter.setCountIn(false);
+    this.adapter.setPlaybackSpeed(this.prevPlaybackSpeed);
+    this.adapter.setMetronome(this.prevMetronomeEnabled);
     if (prevWorkout && prevWorkout.muteSelectedTrack) {
       this.adapter.setTrackMute(prevWorkout.trackIndex, false);
     }

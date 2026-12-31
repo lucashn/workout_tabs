@@ -184,35 +184,32 @@ export class OptionsDrawer {
 
   private renderBody(): void {
     const s = this.state;
-    const p = s.preferences;
 
     this.bodyEl.innerHTML = `
       <section class="drawer-section">
         <h3>Notação &amp; Layout</h3>
         <div class="segmented" role="group" aria-label="Perfil de notação">
-          <button type="button" data-notation="tab" class="${s.notationProfile === 'tab' ? 'is-active' : ''}" title="Exibir somente a tablatura">Só Tab</button>
-          <button type="button" data-notation="scoretab" class="${s.notationProfile === 'scoretab' ? 'is-active' : ''}" title="Exibir partitura e tablatura">Part. + Tab</button>
-          <button type="button" data-notation="score" class="${s.notationProfile === 'score' ? 'is-active' : ''}" title="Exibir somente a partitura">Só Part.</button>
+          <button type="button" data-notation="tab" title="Exibir somente a tablatura">Só Tab</button>
+          <button type="button" data-notation="scoretab" title="Exibir partitura e tablatura">Part. + Tab</button>
+          <button type="button" data-notation="score" title="Exibir somente a partitura">Só Part.</button>
         </div>
         <div class="segmented" role="group" aria-label="Layout da tablatura">
-          <button type="button" data-layout="horizontal" class="${s.layoutMode === 'horizontal' ? 'is-active' : ''}" title="Rolagem horizontal contínua">Horizontal</button>
-          <button type="button" data-layout="page" class="${s.layoutMode === 'page' ? 'is-active' : ''}" title="Layout em página com rolagem vertical">Página (Vertical)</button>
+          <button type="button" data-layout="horizontal" title="Rolagem horizontal contínua">Horizontal</button>
+          <button type="button" data-layout="page" title="Layout em página com rolagem vertical">Página (Vertical)</button>
         </div>
         <div class="setting-row">
           <span class="setting-label">Diagramas de acordes</span>
-          <button type="button" class="toggle${s.chordDiagrams ? ' is-on' : ''}" data-toggle="chords" title="Mostrar ou ocultar diagramas de acordes" aria-pressed="${s.chordDiagrams}" aria-label="Alternar diagramas de acordes"></button>
+          <button type="button" class="toggle" data-toggle="chords" title="Mostrar ou ocultar diagramas de acordes" aria-label="Alternar diagramas de acordes"></button>
         </div>
         <div class="setting-row">
           <span class="setting-label">Letras</span>
-          <button type="button" class="toggle${s.lyrics ? ' is-on' : ''}" data-toggle="lyrics" title="Mostrar ou ocultar letras da música" aria-pressed="${s.lyrics}" aria-label="Alternar letras"></button>
+          <button type="button" class="toggle" data-toggle="lyrics" title="Mostrar ou ocultar letras da música" aria-label="Alternar letras"></button>
         </div>
         <div class="setting-row">
-          <span class="setting-label">
-            Transposição
-          </span>
+          <span class="setting-label">Transposição</span>
           <div class="stepper seg-control">
             <button type="button" data-transpose="-1" title="Transpor áudio 1 semitom abaixo" aria-label="Diminuir semitom">−</button>
-            <span class="stepper-val">${s.transposeSemitones > 0 ? `+${s.transposeSemitones}` : s.transposeSemitones}</span>
+            <span class="stepper-val">0</span>
             <button type="button" data-transpose="1" title="Transpor áudio 1 semitom acima" aria-label="Aumentar semitom">+</button>
           </div>
         </div>
@@ -223,7 +220,7 @@ export class OptionsDrawer {
         <div class="mixer-row">
           <div class="mixer-row-top">
             <span class="mixer-track-name">Volume geral (Boost)</span>
-            <span class="badge badge-accent" data-role="master-vol-label">${Math.round(p.masterVolume * 100)}%</span>
+            <span class="badge badge-accent" data-role="master-vol-label"></span>
           </div>
           <input
             type="range"
@@ -231,7 +228,6 @@ export class OptionsDrawer {
             min="0"
             max="3"
             step="0.1"
-            value="${p.masterVolume}"
             data-role="master-volume"
             title="Ajustar volume geral (0% a 300%)"
             aria-label="Volume geral"
@@ -239,14 +235,14 @@ export class OptionsDrawer {
         </div>
         <div class="setting-row">
           <span class="setting-label">Metrônomo</span>
-          <button type="button" class="toggle${s.metronomeEnabled ? ' is-on' : ''}" data-toggle="metronome" title="Ativar ou desativar metrônomo" aria-pressed="${s.metronomeEnabled}" aria-label="Alternar metrônomo"></button>
+          <button type="button" class="toggle" data-toggle="metronome" title="Ativar ou desativar metrônomo" aria-label="Alternar metrônomo"></button>
         </div>
         <div class="setting-row">
           <span class="setting-label">
             Count-in (contagem inicial)
             <span class="setting-hint">1 compasso antes de iniciar</span>
           </span>
-          <button type="button" class="toggle${s.countInEnabled ? ' is-on' : ''}" data-toggle="countin" title="Ativar ou desativar contagem inicial de 1 compasso" aria-pressed="${s.countInEnabled}" aria-label="Alternar count-in"></button>
+          <button type="button" class="toggle" data-toggle="countin" title="Ativar ou desativar contagem inicial de 1 compasso" aria-label="Alternar count-in"></button>
         </div>
         ${
           s.tracks.length > 0
@@ -258,8 +254,8 @@ export class OptionsDrawer {
                       <div class="mixer-row-top">
                         <span class="mixer-track-name" title="${escapeHtml(track.name)}">${escapeHtml(track.name)}</span>
                         <div class="mixer-buttons">
-                          <button type="button" class="mixer-ms-btn${track.mute ? ' is-mute' : ''}" data-mute="${track.index}" title="${track.mute ? 'Desmutar trilha' : 'Mutar trilha'}">M</button>
-                          <button type="button" class="mixer-ms-btn${track.solo ? ' is-solo' : ''}" data-solo="${track.index}" title="${track.solo ? 'Desativar solo desta trilha' : 'Solar apenas esta trilha'}">S</button>
+                          <button type="button" class="mixer-ms-btn" data-mute="${track.index}" title="Mutar trilha">M</button>
+                          <button type="button" class="mixer-ms-btn" data-solo="${track.index}" title="Solar apenas esta trilha">S</button>
                         </div>
                       </div>
                       <input
@@ -268,7 +264,6 @@ export class OptionsDrawer {
                         min="0"
                         max="1"
                         step="0.05"
-                        value="${track.volume}"
                         data-volume="${track.index}"
                         aria-label="Volume de ${escapeHtml(track.name)}"
                       />
@@ -299,26 +294,28 @@ export class OptionsDrawer {
         <h3>Braço (Fretboard)</h3>
         <div class="setting-row">
           <span class="setting-label">Mostrar painel do braço</span>
-          <button type="button" class="toggle${p.fretboardVisible ? ' is-on' : ''}" data-toggle="fretboard" title="Mostrar ou ocultar o braço do instrumento" aria-pressed="${p.fretboardVisible}" aria-label="Alternar braço"></button>
+          <button type="button" class="toggle" data-toggle="fretboard" title="Mostrar ou ocultar o braço do instrumento" aria-label="Alternar braço"></button>
         </div>
         <div class="segmented" role="group" aria-label="Rótulo nas bolinhas">
-          <button type="button" data-label-mode="note" class="${p.fretboardLabelMode === 'note' ? 'is-active' : ''}" title="Exibir o nome da nota (ex.: C, G#) no braço">Nome da nota</button>
-          <button type="button" data-label-mode="fret" class="${p.fretboardLabelMode === 'fret' ? 'is-active' : ''}" title="Exibir o número da casa no braço">Nº da casa</button>
+          <button type="button" data-label-mode="note" title="Exibir o nome da nota (ex.: C, G#) no braço">Nome da nota</button>
+          <button type="button" data-label-mode="fret" title="Exibir o número da casa no braço">Nº da casa</button>
         </div>
         <div class="setting-row">
           <span class="setting-label">Modo canhoto (espelhar)</span>
-          <button type="button" class="toggle${p.fretboardLeftHanded ? ' is-on' : ''}" data-toggle="lefthanded" title="Espelhar o braço horizontalmente para canhotos" aria-pressed="${p.fretboardLeftHanded}" aria-label="Alternar modo canhoto"></button>
+          <button type="button" class="toggle" data-toggle="lefthanded" title="Espelhar o braço horizontalmente para canhotos" aria-label="Alternar modo canhoto"></button>
         </div>
       </section>
 
       <section class="drawer-section">
         <h3>Aparência</h3>
         <div class="segmented" role="group" aria-label="Tema">
-          <button type="button" data-theme-choice="dark" class="${p.theme === 'dark' ? 'is-active' : ''}" title="Usar tema escuro">Escuro</button>
-          <button type="button" data-theme-choice="light" class="${p.theme === 'light' ? 'is-active' : ''}" title="Usar tema claro">Claro</button>
+          <button type="button" data-theme-choice="dark" title="Usar tema escuro">Escuro</button>
+          <button type="button" data-theme-choice="light" title="Usar tema claro">Claro</button>
         </div>
       </section>
     `;
+
+    this.syncBodyInPlace();
   }
 
   private readonly handleBodyClick = (e: MouseEvent): void => {

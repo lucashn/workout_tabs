@@ -50,6 +50,8 @@ export class AlphaTabController {
   private lyrics = false;
   private transposeSemitones = 0;
   private soundFontReady = false;
+  private playerReady = false;
+  private audioReadyResolvers: Array<() => void> = [];
   private pendingCustomSoundFont: ArrayBuffer | null = null;
   private pendingLoad: {
     loadedScore: alphaTab.model.Score | null;
@@ -119,6 +121,36 @@ export class AlphaTabController {
     return this.soundFontReady;
   }
 
+  isAudioReady(): boolean {
+    return this.soundFontReady && this.playerReady;
+  }
+
+  waitUntilAudioReady(timeoutMs = 6000): Promise<void> {
+    if (this.isAudioReady()) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        window.clearTimeout(timer);
+        resolve();
+      };
+      const timer = window.setTimeout(finish, timeoutMs);
+      this.audioReadyResolvers.push(finish);
+    });
+  }
+
+  private flushAudioReady(): void {
+    if (!this.isAudioReady()) return;
+    this.resolveAllAudioReady();
+  }
+
+  private resolveAllAudioReady(): void {
+    if (this.audioReadyResolvers.length === 0) return;
+    const resolvers = this.audioReadyResolvers.splice(0);
+    for (const resolve of resolvers) resolve();
+  }
+
   getIsLooping(): boolean {
     return this.api?.isLooping ?? false;
   }
@@ -184,11 +216,14 @@ export class AlphaTabController {
 
     api.soundFontLoaded.on(() => {
       this.soundFontReady = true;
+      this.flushAudioReady();
       this.events.onSoundFontLoaded?.();
     });
 
     api.playerReady.on(() => {
+      this.playerReady = true;
       api.masterVolume = this.mixer.getMasterVolume();
+      this.flushAudioReady();
     });
 
     api.playerStateChanged.on((args) => {
@@ -476,6 +511,8 @@ export class AlphaTabController {
       window.clearTimeout(this.resizeTimer);
       this.resizeTimer = null;
     }
+    this.playerReady = false;
+    this.resolveAllAudioReady();
     this.settlePendingLoad({ error: new LoadCancelledError() });
     this.api?.destroy();
     this.api = null;

@@ -8,13 +8,24 @@ import {
   type WorkoutRuntimeState,
 } from './workoutEngine';
 
-function createMockAdapter(): WorkoutPlayerAdapter {
+function createMockAdapter(
+  initial: { speed?: number; metronome?: boolean } = {}
+): WorkoutPlayerAdapter {
+  let speed = initial.speed ?? 1;
+  let metronome = initial.metronome ?? false;
   return {
     setTrack: vi.fn(),
     setBarRange: vi.fn(() => ({ startTick: 1000, endTick: 2000 })),
-    setPlaybackSpeed: vi.fn(),
+    clearBarRange: vi.fn(),
+    setPlaybackSpeed: vi.fn((r: number) => {
+      speed = r;
+    }),
+    getPlaybackSpeed: vi.fn(() => speed),
     setLooping: vi.fn(),
-    setMetronome: vi.fn(),
+    setMetronome: vi.fn((e: boolean) => {
+      metronome = e;
+    }),
+    getMetronome: vi.fn(() => metronome),
     setCountIn: vi.fn(),
     setTrackMute: vi.fn(),
     seekToTick: vi.fn(),
@@ -334,5 +345,31 @@ describe('WorkoutEngine', () => {
     expect(adapter.setCountIn).toHaveBeenCalledWith(true);
     expect(adapter.setLooping).toHaveBeenCalledWith(true);
     expect(adapter.play).toHaveBeenCalledTimes(1);
+  });
+
+  it('restores previous speed, metronome, and clears bar range on exit() even after restart()', () => {
+    const adapter = createMockAdapter({ speed: 1.0, metronome: false });
+    const engine = new WorkoutEngine(adapter);
+
+    engine.start(
+      makeWorkout({
+        startSpeed: 60,
+        targetSpeed: 100,
+        metronomeEnabled: true,
+        muteSelectedTrack: true,
+      })
+    );
+    expect(adapter.setPlaybackSpeed).toHaveBeenLastCalledWith(0.6);
+    expect(adapter.setMetronome).toHaveBeenLastCalledWith(true);
+
+    // Restart while active must preserve the pre-workout speed/metronome snapshot
+    engine.restart();
+    engine.exit();
+
+    expect(adapter.clearBarRange).toHaveBeenCalledTimes(1);
+    expect(adapter.setPlaybackSpeed).toHaveBeenLastCalledWith(1.0);
+    expect(adapter.setMetronome).toHaveBeenLastCalledWith(false);
+    expect(adapter.setTrackMute).toHaveBeenLastCalledWith(0, false);
+    expect(adapter.setLooping).toHaveBeenLastCalledWith(false);
   });
 });

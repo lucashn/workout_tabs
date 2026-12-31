@@ -63,13 +63,18 @@ export function extractBarPositions(
   barIndex: number,
   transposeSemitones = 0
 ): FretPosition[] {
-  const info = getTrackFretboardInfo(track);
-  if (!info.hasFrets || !track) return [];
+  const stave = track?.staves?.[0];
+  if (!stave || stave.isPercussion || !stave.isStringed) return [];
 
-  const stave = track.staves[0];
+  const tuning = stave.tuning ?? [];
+  const stringCount = tuning.length;
+  if (stringCount === 0) return [];
+
   const bar = stave.bars[barIndex];
   if (!bar) return [];
 
+  const capo = stave.capo ?? 0;
+  const totalTranspose = transposeSemitones + (stave.transpositionPitch ?? 0);
   const byKey = new Map<string, FretPosition>();
 
   for (const voice of bar.voices) {
@@ -77,18 +82,12 @@ export function extractBarPositions(
     for (const beat of voice.beats) {
       if (beat.isRest) continue;
       for (const note of beat.notes) {
-        if (note.fret < 0 || note.string <= 0 || note.string > info.stringCount) continue;
-        const visualRow = mapAlphaTabStringToVisualRow(note.string, info.stringCount);
+        if (note.fret < 0 || note.string <= 0 || note.string > stringCount) continue;
+        const visualRow = mapAlphaTabStringToVisualRow(note.string, stringCount);
         const key = makePositionKey(visualRow, note.fret);
         if (byKey.has(key)) continue;
 
-        const midi = computeNoteMidi(
-          info.tuning,
-          visualRow,
-          note.fret,
-          info.capo,
-          transposeSemitones + (stave.transpositionPitch ?? 0)
-        );
+        const midi = computeNoteMidi(tuning, visualRow, note.fret, capo, totalTranspose);
         byKey.set(key, {
           key,
           visualRow,

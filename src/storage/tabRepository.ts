@@ -96,26 +96,21 @@ export async function listRecentTabs(): Promise<TabMetadata[]> {
     .sort((a, b) => b.lastOpenedAt - a.lastOpenedAt);
 }
 
-export async function touchTab(id: string): Promise<void> {
+async function patchTabMetadata(id: string, patch: Partial<TabMetadata>): Promise<void> {
   const existing = await idbGet<TabMetadata>('tabs', id);
   if (!existing) return;
-  await idbPut('tabs', {
-    ...existing,
-    inRecents: true,
-    lastOpenedAt: Date.now(),
-  });
+  await idbPut('tabs', { ...existing, ...patch });
+}
+
+export async function touchTab(id: string): Promise<void> {
+  await patchTabMetadata(id, { inRecents: true, lastOpenedAt: Date.now() });
 }
 
 export async function updateTabMetadata(
   id: string,
   meta: Partial<Pick<TabMetadata, 'title' | 'artist' | 'album' | 'tracks' | 'barCount'>>
 ): Promise<void> {
-  const existing = await idbGet<TabMetadata>('tabs', id);
-  if (!existing) return;
-  await idbPut('tabs', {
-    ...existing,
-    ...meta,
-  });
+  await patchTabMetadata(id, meta);
 }
 
 export async function removeFromRecents(id: string): Promise<{ deletedBinary: boolean }> {

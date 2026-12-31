@@ -112,6 +112,7 @@ export class AppController {
   private currentTrackHasFrets = false;
   private selectedRange: PlaybackBarRange | null = null;
   private tabLoadSeq = 0;
+  private restoringWorkoutRange = false;
   private detachShortcuts: (() => void) | null = null;
   private detachDragDrop: (() => void) | null = null;
   private orientationLocked = false;
@@ -197,10 +198,15 @@ export class AppController {
         this.selectedRange = { startBar, endBar };
         return this.player?.setPlaybackRangeByBars(startBar, endBar) ?? { startTick: 0, endTick: 0 };
       },
+      clearBarRange: () => {
+        this.selectedRange = null;
+        this.player?.clearPlaybackRange();
+      },
       setPlaybackSpeed: (ratio) => {
         this.player?.setPlaybackSpeed(ratio);
         this.playerView.setSpeed(ratio);
       },
+      getPlaybackSpeed: () => this.player?.getPlaybackSpeed() ?? 1,
       setLooping: (enabled) => {
         this.player?.setLooping(enabled);
         this.playerView.setLooping(enabled);
@@ -209,6 +215,7 @@ export class AppController {
         this.player?.setMetronome(enabled);
         this.playerView.setMetronome(enabled);
       },
+      getMetronome: () => this.player?.getMixer().isMetronomeEnabled() ?? false,
       setCountIn: (enabled) => {
         this.player?.setCountIn(enabled);
       },
@@ -468,6 +475,20 @@ export class AppController {
               this.workoutEngine.onPlayerFinished();
             },
             onPlaybackRangeBarsChanged: (range) => {
+              if (this.restoringWorkoutRange) return;
+              if (this.isWorkoutActive()) {
+                const w = this.workoutEngine.getState().workout;
+                if (w && (!range || range.startBar !== w.startBar || range.endBar !== w.endBar)) {
+                  this.restoringWorkoutRange = true;
+                  try {
+                    controller.setPlaybackRangeByBars(w.startBar, w.endBar);
+                    this.selectedRange = { startBar: w.startBar, endBar: w.endBar };
+                  } finally {
+                    this.restoringWorkoutRange = false;
+                  }
+                }
+                return;
+              }
               this.selectedRange = range;
             },
             onError: (message) => {
@@ -613,9 +634,17 @@ export class AppController {
         return;
       }
       const loaded = await this.loadTabRecord(record);
-      if (loaded && this.activeView === 'player') {
-        this.workoutEngine.start(workout);
+      if (!loaded || this.activeView !== 'player' || !this.player) return;
+
+      if (!this.player.isAudioReady()) {
+        const seq = this.tabLoadSeq;
+        this.playerView.setLoading(true, 'Preparando áudio...');
+        await this.player.waitUntilAudioReady();
+        if (seq !== this.tabLoadSeq || this.activeView !== 'player') return;
+        this.playerView.setLoading(false);
       }
+
+      this.workoutEngine.start(workout);
     });
   }
 
@@ -758,6 +787,10 @@ export class AppController {
   }
 
   private navigateBar(delta: number): void {
+    if (this.isWorkoutActive()) {
+      showToast('Saia do workout para navegar livremente pelos compassos.', 'accent');
+      return;
+    }
     this.goToBar(this.currentBar + delta);
   }
 
@@ -938,6 +971,9 @@ export class AppController {
   }
 
   private async handleDeleteWorkout(workoutId: string): Promise<void> {
+    if (this.workoutEngine.getState().workout?.id === workoutId) {
+      this.workoutEngine.exit();
+    }
     await deleteWorkout(workoutId);
     showToast('Workout excluído.');
     await this.refreshLoopModalWorkouts();
