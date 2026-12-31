@@ -1,18 +1,52 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
-  <rect width="128" height="128" rx="28" fill="#0f1117"/>
-  <rect x="18" y="24" width="92" height="80" rx="14" fill="#1f2533" stroke="#2b3245" stroke-width="4"/>
-  <!-- Fretboard grid -->
-  <rect x="30" y="38" width="68" height="52" rx="4" fill="#3a3d42"/>
-  <line x1="36" y1="38" x2="36" y2="90" stroke="#cbd5e1" stroke-width="4"/>
-  <line x1="56" y1="38" x2="56" y2="90" stroke="#94a3b8" stroke-width="2"/>
-  <line x1="76" y1="38" x2="76" y2="90" stroke="#94a3b8" stroke-width="2"/>
-  <!-- Strings -->
-  <line x1="30" y1="47" x2="98" y2="47" stroke="#e2e8f0" stroke-width="1.5"/>
-  <line x1="30" y1="58" x2="98" y2="58" stroke="#e2e8f0" stroke-width="1.8"/>
-  <line x1="30" y1="69" x2="98" y2="69" stroke="#e2e8f0" stroke-width="2.1"/>
-  <line x1="30" y1="80" x2="98" y2="80" stroke="#e2e8f0" stroke-width="2.4"/>
-  <!-- Note markers -->
-  <circle cx="46" cy="69" r="6" fill="#161a23" stroke="#f1f5f9" stroke-width="1.5"/>
-  <circle cx="66" cy="58" r="6" fill="#161a23" stroke="#f1f5f9" stroke-width="1.5"/>
-  <circle cx="86" cy="47" r="7.5" fill="#f59e0b"/>
+  <defs>
+    <clipPath id="icon-clip">
+      <rect x="0" y="0" width="128" height="128" rx="22"/>
+    </clipPath>
+    <radialGradient id="active-glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.85"/>
+      <stop offset="60%" stop-color="#f59e0b" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <g clip-path="url(#icon-clip)">
+    <!-- Fretboard background -->
+    <rect x="0" y="0" width="128" height="128" fill="#5a5d62"/>
+    <!-- Open-string area (fret 0) -->
+    <rect x="0" y="0" width="24" height="128" fill="#46494e"/>
+
+    <!-- Nut -->
+    <rect x="24" y="0" width="5" height="128" fill="#b5bac2"/>
+
+    <!-- Frets (1, 2, 3) -->
+    <line x1="62" y1="0" x2="62" y2="128" stroke="#a3a8b0" stroke-width="2.2"/>
+    <line x1="95" y1="0" x2="95" y2="128" stroke="#a3a8b0" stroke-width="2.2"/>
+    <line x1="127" y1="0" x2="127" y2="128" stroke="#a3a8b0" stroke-width="2.2"/>
+
+    <!-- 3rd fret inlay -->
+    <circle cx="111.5" cy="64" r="5" fill="#d8dde4" fill-opacity="0.36"/>
+
+    <!-- 6 Strings (thin high E at top -> thick low E at bottom) -->
+    <line x1="0" y1="14" x2="128" y2="14" stroke="#b9bec6" stroke-width="1.4"/>
+    <line x1="0" y1="34" x2="128" y2="34" stroke="#b9bec6" stroke-width="1.8"/>
+    <line x1="0" y1="54" x2="128" y2="54" stroke="#b9bec6" stroke-width="2.2"/>
+    <line x1="0" y1="74" x2="128" y2="74" stroke="#b9bec6" stroke-width="2.6"/>
+    <line x1="0" y1="94" x2="128" y2="94" stroke="#b9bec6" stroke-width="3.0"/>
+    <line x1="0" y1="114" x2="128" y2="114" stroke="#b9bec6" stroke-width="3.5"/>
+
+    <!-- 5th string notes (frets 0, 1, 2, 3) -->
+    <circle cx="12" cy="94" r="8.5" fill="#1c1e22" stroke="#ffffff" stroke-opacity="0.28" stroke-width="1.4"/>
+    <circle cx="45.5" cy="94" r="8.5" fill="#1c1e22" stroke="#ffffff" stroke-opacity="0.28" stroke-width="1.4"/>
+    <circle cx="78.5" cy="94" r="8.5" fill="#1c1e22" stroke="#ffffff" stroke-opacity="0.28" stroke-width="1.4"/>
+    <circle cx="111.5" cy="94" r="8.5" fill="#1c1e22" stroke="#ffffff" stroke-opacity="0.28" stroke-width="1.4"/>
+
+    <!-- 6th string notes (frets 1, 3) -->
+    <circle cx="45.5" cy="114" r="8.5" fill="#1c1e22" stroke="#ffffff" stroke-opacity="0.28" stroke-width="1.4"/>
+    <circle cx="111.5" cy="114" r="8.5" fill="#1c1e22" stroke="#ffffff" stroke-opacity="0.28" stroke-width="1.4"/>
+
+    <!-- Active orange note (6th string, fret 2) with soft glow -->
+    <circle cx="78.5" cy="114" r="18" fill="url(#active-glow)"/>
+    <circle cx="78.5" cy="114" r="9.6" fill="#f59e0b" stroke="#fef3c7" stroke-width="2.2"/>
+  </g>
 </svg>

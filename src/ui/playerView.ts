@@ -60,7 +60,7 @@ export class PlayerView {
     this.element.innerHTML = `
       <header class="player-topbar">
         <div class="player-topbar-left">
-          <button type="button" class="btn-icon" data-action="back" title="Voltar para início" aria-label="Voltar para início">←</button>
+          <button type="button" class="btn-icon" data-action="back" title="Voltar para o início" aria-label="Voltar para o início">←</button>
           <div class="player-title-wrap">
             <h1 class="player-title" data-role="title">Tablatura</h1>
             <p class="player-subtitle" data-role="subtitle"></p>

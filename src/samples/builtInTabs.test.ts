@@ -19,12 +19,12 @@ describe('BUILT_IN_TABS', () => {
     expect(totalBytes).toBeLessThan(2048);
   });
 
-  it('parses the spider warmup exercise cleanly with alphaTab', () => {
+  it('parses the chromatic warmup exercise cleanly with alphaTab', () => {
     const sample = BUILT_IN_TABS[0];
     const score = parseAlphaTex(sample.alphaTex);
     expect(score.title).toBe(sample.title);
     expect(score.tracks).toHaveLength(1);
-    expect(score.masterBars).toHaveLength(4);
+    expect(score.masterBars).toHaveLength(3);
     expect(score.tracks[0].staves[0].tuning).toHaveLength(6);
   });
 

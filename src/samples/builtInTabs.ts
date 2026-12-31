@@ -12,15 +12,15 @@ export interface BuiltInTabDefinition {
 
 export const BUILT_IN_TABS: BuiltInTabDefinition[] = [
   {
-    fileName: 'aquecimento-spider.tex',
-    title: 'Aquecimento Cromático (Spider)',
+    fileName: 'aquecimento-cromatico.tex',
+    title: 'Aquecimento Cromático',
     artist: 'Workout Tabs — Exemplo',
     album: 'Exercícios Embutidos',
     tracks: [
       { index: 0, name: 'Guitarra', isPercussion: false, stringCount: 6 },
     ],
-    barCount: 4,
-    alphaTex: `\\title "Aquecimento Cromático (Spider)"
+    barCount: 3,
+    alphaTex: `\\title "Aquecimento Cromático"
 \\subtitle "Exercício de coordenação e paleta alternada"
 \\artist "Workout Tabs"
 \\tempo 100
@@ -30,8 +30,7 @@ export const BUILT_IN_TABS: BuiltInTabDefinition[] = [
 \\tuning E4 B3 G3 D3 A2 E2
 :16 5.6 6.6 7.6 8.6 5.5 6.5 7.5 8.5 5.4 6.4 7.4 8.4 5.3 6.3 7.3 8.3 |
 5.2 6.2 7.2 8.2 5.1 6.1 7.1 8.1 8.1 7.1 6.1 5.1 8.2 7.2 6.2 5.2 |
-8.3 7.3 6.3 5.3 8.4 7.4 6.4 5.4 8.5 7.5 6.5 5.5 8.6 7.6 6.6 5.6 |
-:8 5.6 7.5 5.5 7.4 5.4 7.3 5.3 8.2 |`,
+8.3 7.3 6.3 5.3 8.4 7.4 6.4 5.4 8.5 7.5 6.5 5.5 8.6 7.6 6.6 5.6`,
   },
   {
     fileName: 'groove-pentatonico.tex',

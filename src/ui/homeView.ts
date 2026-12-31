@@ -58,22 +58,22 @@ export class HomeView {
     const q = this.searchQuery.trim().toLowerCase();
     const filteredRecents = q
       ? this.data.recents.filter(
-          (t) =>
-            t.title.toLowerCase().includes(q) ||
-            t.artist.toLowerCase().includes(q) ||
-            t.fileName.toLowerCase().includes(q)
-        )
+        (t) =>
+          t.title.toLowerCase().includes(q) ||
+          t.artist.toLowerCase().includes(q) ||
+          t.fileName.toLowerCase().includes(q)
+      )
       : this.data.recents;
 
     const filteredWorkouts = q
       ? this.data.workouts.filter((w) => {
-          const tab = this.data.allTabs.get(w.tabId);
-          return (
-            w.name.toLowerCase().includes(q) ||
-            (tab?.title.toLowerCase().includes(q) ?? false) ||
-            (tab?.artist.toLowerCase().includes(q) ?? false)
-          );
-        })
+        const tab = this.data.allTabs.get(w.tabId);
+        return (
+          w.name.toLowerCase().includes(q) ||
+          (tab?.title.toLowerCase().includes(q) ?? false) ||
+          (tab?.artist.toLowerCase().includes(q) ?? false)
+        );
+      })
       : this.data.workouts;
 
     this.element.innerHTML = `
@@ -82,7 +82,7 @@ export class HomeView {
           <img src="./favicon.svg" alt="Workout Tabs" />
           <div>
             <h1>Workout Tabs</h1>
-            <span>Tablaturas offline &amp; loops progressivos</span>
+            <span>Tocador de tablaturas com suporte a Workouts.</span>
           </div>
         </div>
         <div class="home-actions">
@@ -144,18 +144,17 @@ export class HomeView {
           </div>
         </div>
 
-        ${
-          this.activeSection === 'recents'
-            ? this.renderRecents(filteredRecents, q)
-            : this.renderWorkouts(filteredWorkouts, q)
-        }
+        ${this.activeSection === 'recents'
+        ? this.renderRecents(filteredRecents, q)
+        : this.renderWorkouts(filteredWorkouts, q)
+      }
 
         <section class="samples-section">
-          <h2>Exemplos Embutidos (Offline)</h2>
+          <h2>Exemplos</h2>
           <div class="card-grid">
             ${this.data.samples
-              .map(
-                (sample, idx) => `
+        .map(
+          (sample, idx) => `
                 <article class="tab-card">
                   <div class="tab-card-header">
                     <div>
@@ -171,14 +170,14 @@ export class HomeView {
                   </div>
                   <div class="card-footer">
                     <span class="card-time">${sample.tracks.map((t) => escapeHtml(t.name)).join(' · ')}</span>
-                    <button type="button" class="btn btn-secondary btn-sm" data-open-sample="${idx}" title="Abrir exercício de exemplo offline">
+                    <button type="button" class="btn btn-secondary btn-sm" data-open-sample="${idx}" title="Abrir exercício">
                       Abrir
                     </button>
                   </div>
                 </article>
               `
-              )
-              .join('')}
+        )
+        .join('')}
           </div>
         </section>
 
@@ -197,17 +196,15 @@ export class HomeView {
         <div class="empty-state">
           <h3>${query ? 'Nenhuma tablatura encontrada' : 'Sua lista de recentes está vazia'}</h3>
           <p>
-            ${
-              query
-                ? 'Tente outro termo de busca ou limpe o campo acima.'
-                : 'Abra um arquivo Guitar Pro / MusicXML / AlphaTex ou experimente os exemplos embutidos logo abaixo.'
-            }
+            ${query
+          ? 'Tente outro termo de busca ou limpe o campo acima.'
+          : 'Abra um arquivo Guitar Pro / MusicXML / AlphaTex ou experimente os exemplos embutidos logo abaixo.'
+        }
           </p>
-          ${
-            !query
-              ? `<button type="button" class="btn btn-primary" data-action="open-file" title="Abrir arquivo de tablatura do dispositivo">Abrir Tablatura</button>`
-              : ''
-          }
+          ${!query
+          ? `<button type="button" class="btn btn-primary" data-action="open-file" title="Abrir arquivo de tablatura do dispositivo">Abrir Tablatura</button>`
+          : ''
+        }
         </div>
       `;
     }
@@ -215,9 +212,9 @@ export class HomeView {
     return `
       <div class="card-grid">
         ${items
-          .map((tab) => {
-            const workoutCount = this.data.workouts.filter((w) => w.tabId === tab.id).length;
-            return `
+        .map((tab) => {
+          const workoutCount = this.data.workouts.filter((w) => w.tabId === tab.id).length;
+          return `
               <article class="tab-card">
                 <div class="tab-card-header">
                   <div>
@@ -237,11 +234,10 @@ export class HomeView {
                 <div class="card-meta">
                   <span class="badge">${tab.tracks.length} ${tab.tracks.length === 1 ? 'trilha' : 'trilhas'}</span>
                   <span class="badge">${tab.barCount} compassos</span>
-                  ${
-                    workoutCount > 0
-                      ? `<span class="badge badge-accent">${workoutCount} ${workoutCount === 1 ? 'workout' : 'workouts'}</span>`
-                      : ''
-                  }
+                  ${workoutCount > 0
+              ? `<span class="badge badge-accent">${workoutCount} ${workoutCount === 1 ? 'workout' : 'workouts'}</span>`
+              : ''
+            }
                 </div>
                 <div class="card-footer">
                   <span class="card-time">Aberto: ${formatRelativeDate(tab.lastOpenedAt)}</span>
@@ -251,8 +247,8 @@ export class HomeView {
                 </div>
               </article>
             `;
-          })
-          .join('')}
+        })
+        .join('')}
       </div>
     `;
   }
@@ -263,11 +259,10 @@ export class HomeView {
         <div class="empty-state">
           <h3>${query ? 'Nenhum workout encontrado' : 'Nenhum workout salvo ainda'}</h3>
           <p>
-            ${
-              query
-                ? 'Tente outro termo de busca.'
-                : 'Abra uma tablatura, clique em "Loop / Workout" e salve um treino progressivo entre dois compassos.'
-            }
+            ${query
+          ? 'Tente outro termo de busca.'
+          : 'Abra uma tablatura, clique em "Loop / Workout" e salve um treino progressivo entre dois compassos.'
+        }
           </p>
         </div>
       `;
@@ -276,14 +271,14 @@ export class HomeView {
     return `
       <div class="card-grid">
         ${items
-          .map((w) => {
-            const tab = this.data.allTabs.get(w.tabId);
-            const trackName = tab?.tracks[w.trackIndex]?.name ?? `Trilha ${w.trackIndex + 1}`;
-            const bestLabel =
-              w.bestSpeedPercent !== null ? `${w.bestSpeedPercent}%` : '—';
-            const reachedTarget =
-              w.bestSpeedPercent !== null && w.bestSpeedPercent >= w.targetSpeed;
-            return `
+        .map((w) => {
+          const tab = this.data.allTabs.get(w.tabId);
+          const trackName = tab?.tracks[w.trackIndex]?.name ?? `Trilha ${w.trackIndex + 1}`;
+          const bestLabel =
+            w.bestSpeedPercent !== null ? `${w.bestSpeedPercent}%` : '—';
+          const reachedTarget =
+            w.bestSpeedPercent !== null && w.bestSpeedPercent >= w.targetSpeed;
+          return `
               <article class="workout-card">
                 <div class="workout-card-header">
                   <div>
@@ -313,8 +308,8 @@ export class HomeView {
                 </div>
               </article>
             `;
-          })
-          .join('')}
+        })
+        .join('')}
       </div>
     `;
   }

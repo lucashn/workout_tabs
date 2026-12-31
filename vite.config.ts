@@ -14,7 +14,7 @@ export default defineConfig({
         short_name: 'Workout Tabs',
         lang: 'pt-BR',
         description:
-          'Tocador offline de tablaturas estilo Guitar Pro com visualização do braço e workouts progressivos.',
+          'Tocador de tablaturas com visualização do braço e workouts.',
         theme_color: '#0f1117',
         background_color: '#0f1117',
         display: 'standalone',

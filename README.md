@@ -6,22 +6,15 @@ Tocador (não editor) de tablaturas no estilo **Guitar Pro** / **TuxGuitar**, co
 
 ## Principais Recursos
 
-- **Offline-first (PWA):** Service Worker pré-cacheia o app, Web Worker / AudioWorklet do alphaTab, fontes musicais (`Bravura`) e o SoundFont padrão (`sonivox.sf2`). Tablaturas abertas e workouts ficam armazenados localmente no **IndexedDB** (deduplicados por SHA-256).
-- **Visualização do braço da guitarra / baixo (SVG):**
-  - Exibe em círculos escuros todas as notas usadas no **compasso atual** e destaca em **laranja** a(s) nota(s) tocadas no beat ativo.
-  - Adapta-se automaticamente ao nº de cordas e afinação (guitarra 6/7/8 cordas, baixo 4/5/6, afinações alternativas/drop, capo e transposição) e oculta automaticamente em trilhas de bateria/percussão.
-  - Alternância entre **nome da nota** e **nº da casa**, **modo canhoto** e auto-centralização suave em telas estreitas (celular em retrato).
-- **Workouts Progressivos:**
-  - Loops configuráveis entre dois compassos (`A–B`) com aceleração progressiva (ex.: `50% → 100%`, `+5%` a cada `3` repetições).
-  - Seleção híbrida de compassos: arraste na tablatura (desktop), botões rápidos **Definir A / B** (mobile/tablet) e controles numéricos `- / +`.
-  - **Count-in automático de 1 compasso** no novo andamento antes de cada aumento de velocidade e **parada automática** ao concluir a meta.
-  - Controles durante o treino (`− Degrau`, `↺ Repetir`, `+ Degrau`, `Reiniciar`) e acompanhamento de último treino e melhor `%` atingida.
-- **Player, Mixer e Ergonomia:**
-  - Padrão limpo: **somente tablatura**, **1 trilha visível** e **rolagem horizontal**, reproduzindo a banda completa por padrão.
-  - **Zoom rápido** na barra principal (`50%` a `200%`, passos de `10%` + reset), salvo por dispositivo.
-  - Menu secundário com notação (*Só Tab / Partitura + Tab / Só Partitura*), layout (*Horizontal / Página*), diagramas de acordes, letras, transposição (`-12` a `+12` semitons), **Mixer por trilha** (Volume, Mute e Solo), metrônomo, count-in e importação de **SoundFont customizado** (`.sf2` / `.sf3`).
-  - **Dark Mode** padrão + **Light Mode** sincronizado com as cores do alphaTab, **Screen Wake Lock** durante reprodução e **Exportar / Importar backup** (workouts + tablaturas vinculadas) para sincronizar entre dispositivos.
-- **Exemplos embutidos:** 2 exercícios livres em AlphaTex (*Aquecimento Cromático* e *Groove Pentatônico em Lá Menor* com guitarra + baixo) prontos para teste imediato offline.
+- Suporte a maioria dos formatos de tablatura
+- Quando instalado, funciona offline
+- Visualização do compasso no braço do instrumento quando aplicável
+- Suporte a Workouts: marque um laço de repetição entre dois compassos, configure os ciclos e
+um aumento progressivo de velocidade e salve como um exercício que pode ser carregado de forma rápida
+- Visualização configurável
+- Suporte a metrônomo e pré-contagem
+ guitarra + baixo) prontos para teste imediato offline
+ - Suporte a atalhos de teclado quando executado em um desktop
 
 ---
 
@@ -33,11 +26,11 @@ Todos os formatos aceitos pelo alphaTab:
 - **MusicXML:** `.xml`, `.musicxml`, `.mxl`
 - **Outros:** `.cap`, `.tex` (AlphaTex)
 
-Você pode abrir arquivos pelo botão **Abrir Tablatura**, arrastando e soltando (**Drag & Drop**) na janela ou diretamente pelo sistema operacional quando o PWA estiver instalado (**File Handling API**).
-
 ---
 
 ## Pré-requisitos
+
+Para construir o aplicativo é necessário:
 
 - **Node.js** `>= 20.19` (testado em Node `24.x`)
 - **npm** `>= 10`
@@ -88,24 +81,6 @@ Este comando executa `tsc --noEmit` (checagem estrita de tipos) e em seguida `vi
 npm run preview
 ```
 
-Para testar o funcionamento **100% offline**:
-
-1. Abra a URL exibida pelo `npm run preview` no navegador (Chrome/Edge).
-2. Aguarde alguns segundos para o Service Worker finalizar o pré-cache (verificável em *DevTools → Application → Service Workers*).
-3. Ative a opção **Offline** em *DevTools → Network* e recarregue a página — o app abrirá normalmente e tocará os exemplos embutidos ou tablaturas já abertas com áudio sintetizado.
-
----
-
-## Instalação como PWA
-
-Ao publicar a pasta `dist/` em qualquer servidor estático com **HTTPS** (ou via `localhost` / `127.0.0.1`):
-
-- **Desktop (Chrome / Edge):** clique no ícone de instalação na barra de endereços.
-- **Android (Chrome):** menu `⋮` → *Instalar aplicativo* / *Adicionar à tela inicial*.
-- **iOS / iPadOS (Safari):** botão *Compartilhar* → *Adicionar à Tela de Início*.
-
----
-
 ## Atalhos de Teclado (Desktop)
 
 | Tecla | Ação |
@@ -147,8 +122,8 @@ Ao publicar a pasta `dist/` em qualquer servidor estático com **HTTPS** (ou via
 
 ## Stack Técnica
 
-- **Linguagens:** HTML5, TypeScript puro (Vanilla TS) e CSS moderno (sem frameworks pesados)
-- **Tablatura & Síntese:** [`@coderline/alphatab`](https://alphatab.net/) + `@coderline/alphatab-vite`
+- **Linguagens:** HTML, TypeScript e CSS
+- **Tablatura & Síntese do som:** [`@coderline/alphatab`](https://alphatab.net/) + `@coderline/alphatab-vite`
 - **Build & PWA:** [Vite](https://vite.dev/) + [`vite-plugin-pwa`](https://vite-pwa-org.netlify.app/)
 - **Testes:** [Vitest](https://vitest.dev/) + `fake-indexeddb`
 

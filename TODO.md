@@ -1,12 +1,10 @@
-\# TODO
+# TODO
 
-
-
-1. Revisar README
-2. Revisar textos do aplicativo
-3. Melhorar ícone
-4. Verificar código e buscar por melhorias de legibilidade e desempenho
+1. [OK] Revisar README
+2. [OK] Revisar textos do aplicativo
+3. [OK] Melhorar ícone
+4. [OK] Verificar código e buscar por melhorias de legibilidade e desempenho
 5. Adicionar um "Sobre"
-6. Melhorar exemplos embutidos (não é spider, colocar umas coisas de meu gosto melhores)
+6. [OK] Melhorar exemplos embutidos (não é spider, colocar umas coisas de meu gosto melhores)
 7. Rever questão do registro dos workouts
 
