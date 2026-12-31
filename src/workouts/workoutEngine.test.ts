@@ -81,10 +81,12 @@ describe('WorkoutEngine', () => {
     expect(adapter.setLooping).toHaveBeenCalledWith(true);
     expect(adapter.setCountIn).toHaveBeenCalledWith(true);
 
-    // Simulate wrap-around for rep 1 -> rep 2 at 80%
+    // Simulate end of rep 1/2 -> enters rep 2/2 at 80% and turns off looping
     engine.onPositionChanged(1100);
     engine.onPositionChanged(1900);
+    engine.onPlayerFinished();
     engine.onPositionChanged(1050);
+    expect(engine.getState().currentSpeed).toBe(80);
     expect(engine.getState().currentRepeat).toBe(2);
     expect(adapter.setLooping).toHaveBeenLastCalledWith(false);
 
@@ -99,17 +101,23 @@ describe('WorkoutEngine', () => {
     expect(adapter.setCountIn).toHaveBeenCalledWith(true);
     expect(adapter.setLooping).toHaveBeenLastCalledWith(true);
 
-    // Complete 90%
+    // Complete 90% (2 repeats)
     engine.onPositionChanged(1850);
+    engine.onPlayerFinished();
     engine.onPositionChanged(1020);
+    expect(engine.getState().currentSpeed).toBe(90);
+    expect(engine.getState().currentRepeat).toBe(2);
     engine.onPlayerFinished();
     expect(engine.getState().currentSpeed).toBe(100);
     expect(engine.getState().nextSpeed).toBeNull();
     expect(adapter.setPlaybackSpeed).toHaveBeenLastCalledWith(1.0);
 
-    // Complete 100% -> stops automatically and emits completion
+    // Complete 100% (2 repeats) -> stops automatically and emits completion
     engine.onPositionChanged(1950);
+    engine.onPlayerFinished();
     engine.onPositionChanged(1010);
+    expect(engine.getState().status).toBe('playing');
+    expect(engine.getState().currentRepeat).toBe(2);
     engine.onPlayerFinished();
     expect(onPracticed).toHaveBeenCalledTimes(4);
     expect(engine.getState().status).toBe('completed');
@@ -138,6 +146,7 @@ describe('WorkoutEngine', () => {
     expect(engine.getState().currentSpeed).toBe(90);
 
     engine.onPositionChanged(1800);
+    engine.onPlayerFinished();
     engine.onPositionChanged(1100);
     expect(engine.getState().currentRepeat).toBe(2);
 
@@ -152,5 +161,99 @@ describe('WorkoutEngine', () => {
     engine.exit();
     expect(engine.getState().status).toBe('idle');
     expect(adapter.setTrackMute).toHaveBeenLastCalledWith(0, false);
+  });
+
+  it('keeps the same speed until all repeatsPerStep finish when playerFinished fires on every loop pass', () => {
+    const adapter = createMockAdapter();
+    const onCompleted = vi.fn();
+    const engine = new WorkoutEngine(adapter, { onCompleted });
+
+    engine.start(
+      makeWorkout({
+        startSpeed: 80,
+        targetSpeed: 100,
+        stepPercent: 10,
+        repeatsPerStep: 3,
+      })
+    );
+
+    expect(engine.getState().currentSpeed).toBe(80);
+    expect(engine.getState().currentRepeat).toBe(1);
+    expect(adapter.setLooping).toHaveBeenLastCalledWith(true);
+
+    // End of repeat 1/3 (alphaTab fires playerFinished on every loop wrap)
+    engine.onPositionChanged(1050);
+    engine.onPositionChanged(1950);
+    engine.onPlayerFinished();
+    expect(engine.getState().currentSpeed).toBe(80);
+    expect(engine.getState().currentRepeat).toBe(2);
+    expect(adapter.setPlaybackSpeed).toHaveBeenCalledTimes(1);
+    expect(adapter.setLooping).toHaveBeenLastCalledWith(true);
+
+    // End of repeat 2/3 -> enters final repeat and disables looping so repeat 3 ends cleanly
+    engine.onPositionChanged(1050);
+    engine.onPositionChanged(1950);
+    engine.onPlayerFinished();
+    expect(engine.getState().currentSpeed).toBe(80);
+    expect(engine.getState().currentRepeat).toBe(3);
+    expect(adapter.setPlaybackSpeed).toHaveBeenCalledTimes(1);
+    expect(adapter.setLooping).toHaveBeenLastCalledWith(false);
+
+    // End of repeat 3/3 -> now advances to 90% with count-in
+    vi.mocked(adapter.setCountIn).mockClear();
+    engine.onPositionChanged(1050);
+    engine.onPositionChanged(1950);
+    engine.onPlayerFinished();
+    expect(engine.getState().currentSpeed).toBe(90);
+    expect(engine.getState().currentRepeat).toBe(1);
+    expect(engine.getState().isCountingIn).toBe(true);
+    expect(adapter.setPlaybackSpeed).toHaveBeenLastCalledWith(0.9);
+    expect(adapter.setCountIn).toHaveBeenCalledWith(true);
+    expect(adapter.setLooping).toHaveBeenLastCalledWith(true);
+
+    // Complete 3 repeats at 90% -> advances to 100%
+    engine.onPlayerFinished(); // rep 1 -> 2
+    expect(engine.getState().currentSpeed).toBe(90);
+    expect(engine.getState().currentRepeat).toBe(2);
+    engine.onPlayerFinished(); // rep 2 -> 3
+    expect(engine.getState().currentSpeed).toBe(90);
+    expect(engine.getState().currentRepeat).toBe(3);
+    engine.onPlayerFinished(); // rep 3 done -> 100%
+    expect(engine.getState().currentSpeed).toBe(100);
+    expect(engine.getState().currentRepeat).toBe(1);
+
+    // Complete 3 repeats at 100% -> workout completed
+    engine.onPlayerFinished(); // rep 1 -> 2
+    expect(engine.getState().status).toBe('playing');
+    engine.onPlayerFinished(); // rep 2 -> 3
+    expect(engine.getState().status).toBe('playing');
+    engine.onPlayerFinished(); // rep 3 done -> completed
+    expect(engine.getState().status).toBe('completed');
+    expect(onCompleted).toHaveBeenCalledTimes(1);
+  });
+
+  it('advances speed immediately after 1 pass when repeatsPerStep is 1', () => {
+    const adapter = createMockAdapter();
+    const engine = new WorkoutEngine(adapter);
+
+    engine.start(
+      makeWorkout({
+        startSpeed: 80,
+        targetSpeed: 90,
+        stepPercent: 10,
+        repeatsPerStep: 1,
+      })
+    );
+
+    expect(adapter.setLooping).toHaveBeenLastCalledWith(false);
+    expect(engine.getState().currentSpeed).toBe(80);
+
+    engine.onPlayerFinished();
+    expect(engine.getState().currentSpeed).toBe(90);
+    expect(engine.getState().currentRepeat).toBe(1);
+    expect(adapter.setLooping).toHaveBeenLastCalledWith(false);
+
+    engine.onPlayerFinished();
+    expect(engine.getState().status).toBe('completed');
   });
 });

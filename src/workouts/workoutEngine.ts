@@ -74,8 +74,6 @@ export class WorkoutEngine {
   private stepIndex = 0;
   private startTick = 0;
   private endTick = 0;
-  private lastTick: number | null = null;
-  private seenHighTickInPass = false;
   private handlingFinish = false;
 
   constructor(adapter: WorkoutPlayerAdapter, callbacks: WorkoutEngineCallbacks = {}) {
@@ -90,8 +88,6 @@ export class WorkoutEngine {
   start(workout: WorkoutRecord): void {
     this.steps = buildSpeedSteps(workout.startSpeed, workout.targetSpeed, workout.stepPercent);
     this.stepIndex = 0;
-    this.lastTick = null;
-    this.seenHighTickInPass = false;
     this.handlingFinish = false;
 
     this.adapter.setTrack(workout.trackIndex);
@@ -133,34 +129,11 @@ export class WorkoutEngine {
   onPositionChanged(currentTick: number): void {
     if (this.state.status !== 'playing' || !this.state.workout) return;
 
-    const rangeLength = Math.max(1, this.endTick - this.startTick);
-    const highThreshold = this.startTick + rangeLength * 0.65;
-    const lowThreshold = this.startTick + rangeLength * 0.35;
-
-    if (this.state.isCountingIn && currentTick >= this.startTick && currentTick <= lowThreshold) {
-      this.updateState({ isCountingIn: false });
-    }
-
-    if (currentTick >= highThreshold) {
-      this.seenHighTickInPass = true;
-    }
-
-    const wrappedAround =
-      this.lastTick !== null &&
-      this.seenHighTickInPass &&
-      this.lastTick >= highThreshold &&
-      currentTick <= lowThreshold;
-
-    this.lastTick = currentTick;
-
-    if (wrappedAround && this.state.currentRepeat < this.state.repeatsPerStep) {
-      this.seenHighTickInPass = false;
-      const nextRepeat = this.state.currentRepeat + 1;
-      this.updateState({ currentRepeat: nextRepeat, isCountingIn: false });
-
-      if (nextRepeat >= this.state.repeatsPerStep) {
-        // Turn off looping so alphaTab stops cleanly at endTick and emits playerFinished
-        this.adapter.setLooping(false);
+    if (this.state.isCountingIn) {
+      const rangeLength = Math.max(1, this.endTick - this.startTick);
+      const lowThreshold = this.startTick + rangeLength * 0.35;
+      if (currentTick >= this.startTick && currentTick <= lowThreshold) {
+        this.updateState({ isCountingIn: false });
       }
     }
   }
@@ -171,6 +144,19 @@ export class WorkoutEngine {
     this.handlingFinish = true;
 
     try {
+      // alphaTab fires playerFinished at the end of every loop pass (even while isLooping is true).
+      // Advance the repeat counter until all repeatsPerStep have completed before changing speed.
+      if (this.state.currentRepeat < this.state.repeatsPerStep) {
+        const nextRepeat = this.state.currentRepeat + 1;
+        this.updateState({ currentRepeat: nextRepeat, isCountingIn: false });
+
+        if (nextRepeat >= this.state.repeatsPerStep) {
+          // Turn off looping while entering the final repeat so alphaTab stops cleanly at endTick
+          this.adapter.setLooping(false);
+        }
+        return;
+      }
+
       const workout = this.state.workout;
       this.callbacks.onPracticed?.(workout.id);
 
@@ -190,8 +176,6 @@ export class WorkoutEngine {
       // Advance to the next speed step with a mandatory 1-bar count-in at the new BPM
       this.stepIndex += 1;
       const nextSpeed = this.steps[this.stepIndex];
-      this.lastTick = null;
-      this.seenHighTickInPass = false;
 
       this.updateState({
         status: 'playing',
@@ -210,8 +194,6 @@ export class WorkoutEngine {
 
   repeatStep(): void {
     if (!this.state.workout || this.state.status === 'idle') return;
-    this.lastTick = null;
-    this.seenHighTickInPass = false;
     this.updateState({
       status: 'playing',
       currentRepeat: 1,
@@ -224,8 +206,6 @@ export class WorkoutEngine {
     if (!this.state.workout || this.state.status === 'idle') return;
     this.stepIndex = Math.max(0, this.stepIndex - 1);
     const speed = this.steps[this.stepIndex];
-    this.lastTick = null;
-    this.seenHighTickInPass = false;
     this.updateState({
       status: 'playing',
       currentSpeed: speed,
@@ -241,8 +221,6 @@ export class WorkoutEngine {
     if (!this.state.workout || this.state.status === 'idle') return;
     this.stepIndex = Math.min(this.steps.length - 1, this.stepIndex + 1);
     const speed = this.steps[this.stepIndex];
-    this.lastTick = null;
-    this.seenHighTickInPass = false;
     this.updateState({
       status: 'playing',
       currentSpeed: speed,
@@ -270,8 +248,6 @@ export class WorkoutEngine {
     }
     this.steps = [];
     this.stepIndex = 0;
-    this.lastTick = null;
-    this.seenHighTickInPass = false;
     this.state = { ...IDLE_STATE };
     this.callbacks.onStateChange?.(this.getState());
   }
