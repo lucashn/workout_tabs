@@ -426,7 +426,10 @@ export class AppController {
     window.addEventListener('orientationchange', this.handleOrientationChange);
 
     this.detachShortcuts = attachKeyboardShortcuts({
-      isActive: () => this.activeView === 'player' && !this.optionsDrawer.getIsOpen(),
+      isActive: () =>
+        this.activeView === 'player' &&
+        !this.optionsDrawer.getIsOpen() &&
+        !this.loopWorkoutPanel.getIsOpen(),
       onPlayPause: () => this.handlePlayPause(),
       onRewind: () => this.handleRewind(),
       onPrevBar: () => this.navigateBar(-1),

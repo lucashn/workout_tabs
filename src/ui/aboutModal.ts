@@ -4,6 +4,7 @@ export class AboutModal {
   private isOpen = false;
   private readonly handleKeyDown = (e: KeyboardEvent) => {
     if (e.key === 'Escape' && this.isOpen) {
+      e.preventDefault();
       this.close();
     }
   };

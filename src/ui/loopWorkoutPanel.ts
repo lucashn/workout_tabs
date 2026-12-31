@@ -61,6 +61,12 @@ export class LoopWorkoutPanel {
     muteSelectedTrack: false,
   };
   private isOpen = false;
+  private readonly handleKeyDown = (e: KeyboardEvent): void => {
+    if (e.key === 'Escape' && this.isOpen) {
+      e.preventDefault();
+      this.close();
+    }
+  };
 
   constructor(callbacks: LoopWorkoutPanelCallbacks) {
     this.callbacks = callbacks;
@@ -119,6 +125,11 @@ export class LoopWorkoutPanel {
     this.panelEl.classList.add('is-opening');
     this.renderBody();
     this.bodyEl.scrollTop = 0;
+    window.addEventListener('keydown', this.handleKeyDown);
+  }
+
+  getIsOpen(): boolean {
+    return this.isOpen;
   }
 
   updateSavedWorkouts(workouts: WorkoutRecord[]): void {
@@ -132,6 +143,7 @@ export class LoopWorkoutPanel {
     this.isOpen = false;
     this.panelEl.classList.remove('is-opening');
     this.element.classList.add('hidden');
+    window.removeEventListener('keydown', this.handleKeyDown);
   }
 
   private sanitizeDraft(): WorkoutFormDraft {

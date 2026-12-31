@@ -49,6 +49,12 @@ export class OptionsDrawer {
   private readonly callbacks: OptionsDrawerCallbacks;
   private state: OptionsDrawerState;
   private isOpen = false;
+  private readonly handleKeyDown = (e: KeyboardEvent): void => {
+    if (e.key === 'Escape' && this.isOpen) {
+      e.preventDefault();
+      this.close();
+    }
+  };
 
   constructor(initialState: OptionsDrawerState, callbacks: OptionsDrawerCallbacks) {
     this.state = initialState;
@@ -94,6 +100,7 @@ export class OptionsDrawer {
     this.panelEl.classList.add('is-opening');
     this.renderBody();
     this.bodyEl.scrollTop = 0;
+    window.addEventListener('keydown', this.handleKeyDown);
   }
 
   update(state: OptionsDrawerState): void {
@@ -109,6 +116,7 @@ export class OptionsDrawer {
     this.isOpen = false;
     this.panelEl.classList.remove('is-opening');
     this.element.classList.add('hidden');
+    window.removeEventListener('keydown', this.handleKeyDown);
     this.callbacks.onClose();
   }
 
@@ -141,11 +149,13 @@ export class OptionsDrawer {
           <button type="button" class="toggle${s.lyrics ? ' is-on' : ''}" data-toggle="lyrics" title="Mostrar ou ocultar letras da música" aria-pressed="${s.lyrics}" aria-label="Alternar letras"></button>
         </div>
         <div class="setting-row">
-          <span class="setting-label">Transposição (semitons)</span>
+          <span class="setting-label">
+            Transposição
+          </span>
           <div class="stepper">
-            <button type="button" data-transpose="-1" title="Transpor 1 semitom abaixo" aria-label="Diminuir semitom">−</button>
+            <button type="button" data-transpose="-1" title="Transpor áudio 1 semitom abaixo" aria-label="Diminuir semitom">−</button>
             <span class="stepper-val">${s.transposeSemitones > 0 ? `+${s.transposeSemitones}` : s.transposeSemitones}</span>
-            <button type="button" data-transpose="1" title="Transpor 1 semitom acima" aria-label="Aumentar semitom">+</button>
+            <button type="button" data-transpose="1" title="Transpor áudio 1 semitom acima" aria-label="Aumentar semitom">+</button>
           </div>
         </div>
       </section>

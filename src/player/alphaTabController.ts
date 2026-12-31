@@ -255,9 +255,6 @@ export class AlphaTabController {
 
     if (this.transposeSemitones !== 0) {
       this.transposeSemitones = 0;
-      api.settings.notation.transpositionPitches = [];
-      api.settings.notation.displayTranspositionPitches = [];
-      api.updateSettings();
     }
 
     this.pendingLoadedScore = null;
@@ -369,11 +366,15 @@ export class AlphaTabController {
 
   private applyTransposeToApi(): void {
     if (!this.api || !this.currentScore) return;
-    const offsets = this.currentScore.tracks.map(() => this.transposeSemitones);
-    this.api.settings.notation.transpositionPitches = offsets;
-    this.api.settings.notation.displayTranspositionPitches = offsets;
-    this.api.updateSettings();
-    this.api.render();
+    // Apply live audio-only pitch transposition to non-percussion tracks without altering the tab notation
+    const melodicTracks = this.currentScore.tracks.filter(
+      (track) =>
+        track.playbackInfo.primaryChannel !== 9 &&
+        !track.staves.every((stave) => stave.isPercussion)
+    );
+    if (melodicTracks.length > 0) {
+      this.api.changeTrackTranspositionPitch(melodicTracks, this.transposeSemitones);
+    }
   }
 
   setPlaybackRangeByBars(startBar: number, endBar: number): { startTick: number; endTick: number } {
