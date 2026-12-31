@@ -63,6 +63,9 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+.modal-panel.is-opening {
   animation: scaleIn 0.18s ease-out;
 }
 

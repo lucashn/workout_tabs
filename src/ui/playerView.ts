@@ -15,8 +15,8 @@ export interface PlayerViewCallbacks {
   onStop: () => void;
   onPrevBar: () => void;
   onNextBar: () => void;
-  onSpeedDelta: (deltaPercent: number) => void;
-  onSpeedReset: () => void;
+  onSpeedDelta: (direction: 1 | -1) => void;
+  onSpeedSet: (percent: number) => void;
   onToggleLoop: () => void;
   onToggleMetronome: () => void;
   onOpenLoopWorkout: () => void;
@@ -45,11 +45,30 @@ export class PlayerView {
   private readonly workoutBarEl: HTMLDivElement;
   private readonly playBtn: HTMLButtonElement;
   private readonly barLabelEl: HTMLSpanElement;
+  private readonly speedControlEl: HTMLDivElement;
   private readonly speedValueEl: HTMLButtonElement;
+  private readonly speedPopoverEl: HTMLDivElement;
+  private readonly speedInputEl: HTMLInputElement;
+  private readonly speedSliderEl: HTMLInputElement;
   private readonly loopBtn: HTMLButtonElement;
   private readonly metronomeBtn: HTMLButtonElement;
 
+  private currentSpeedPercent = 100;
+  private isSpeedPopoverOpen = false;
   private readonly callbacks: PlayerViewCallbacks;
+  private readonly handleDocumentPointerDown = (e: MouseEvent): void => {
+    if (!this.isSpeedPopoverOpen) return;
+    if (e.target instanceof Node && !this.speedControlEl.contains(e.target)) {
+      this.closeSpeedPopover();
+    }
+  };
+  private readonly handleDocumentKeyDown = (e: KeyboardEvent): void => {
+    if (e.key === 'Escape' && this.isSpeedPopoverOpen) {
+      e.preventDefault();
+      this.closeSpeedPopover();
+      this.speedValueEl.focus();
+    }
+  };
 
   constructor(callbacks: PlayerViewCallbacks) {
     this.callbacks = callbacks;
@@ -116,10 +135,46 @@ export class PlayerView {
             <button type="button" data-action="next-bar" title="Próximo compasso (→)" aria-label="Próximo compasso">›</button>
           </div>
 
-          <div class="speed-control">
-            <button type="button" data-action="speed-down" title="Reduzir velocidade (−5%)" aria-label="Reduzir velocidade">−</button>
-            <button type="button" class="speed-value" data-action="speed-reset" title="Resetar velocidade para 100%">100%</button>
-            <button type="button" data-action="speed-up" title="Aumentar velocidade (+5%)" aria-label="Aumentar velocidade">+</button>
+          <div class="speed-control" data-role="speed-control">
+            <button type="button" data-action="speed-down" title="Reduzir velocidade (múltiplo de 5%)" aria-label="Reduzir velocidade">−</button>
+            <button type="button" class="speed-value" data-action="speed-pick" title="Definir velocidade de reprodução (%)" aria-haspopup="dialog" aria-expanded="false">100%</button>
+            <button type="button" data-action="speed-up" title="Aumentar velocidade (múltiplo de 5%)" aria-label="Aumentar velocidade">+</button>
+
+            <div class="speed-popover hidden" data-role="speed-popover" role="dialog" aria-label="Velocidade de reprodução">
+              <form class="speed-popover-form" data-role="speed-form">
+                <label class="speed-popover-label" for="player-speed-input">Velocidade (%)</label>
+                <div class="speed-popover-input-row">
+                  <input
+                    id="player-speed-input"
+                    type="number"
+                    class="input speed-popover-number"
+                    min="10"
+                    max="250"
+                    step="1"
+                    inputmode="numeric"
+                    value="100"
+                    data-role="speed-input"
+                  />
+                  <button type="submit" class="btn btn-primary btn-sm" title="Aplicar velocidade">Aplicar</button>
+                </div>
+                <input
+                  type="range"
+                  class="mixer-slider speed-popover-slider"
+                  min="10"
+                  max="250"
+                  step="1"
+                  value="100"
+                  aria-label="Ajustar velocidade de reprodução"
+                  data-role="speed-slider"
+                />
+                <div class="speed-presets">
+                  <button type="button" class="btn btn-secondary btn-sm" data-speed-preset="50">50%</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-speed-preset="75">75%</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-speed-preset="100">100%</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-speed-preset="125">125%</button>
+                </div>
+              </form>
+            </div>
           </div>
         </div>
 
@@ -149,7 +204,11 @@ export class PlayerView {
     this.workoutBarEl = this.element.querySelector('[data-role="workout-bar"]')!;
     this.playBtn = this.element.querySelector('[data-action="play-pause"]')!;
     this.barLabelEl = this.element.querySelector('[data-role="bar-label"]')!;
-    this.speedValueEl = this.element.querySelector('[data-action="speed-reset"]')!;
+    this.speedControlEl = this.element.querySelector('[data-role="speed-control"]')!;
+    this.speedValueEl = this.element.querySelector('[data-action="speed-pick"]')!;
+    this.speedPopoverEl = this.element.querySelector('[data-role="speed-popover"]')!;
+    this.speedInputEl = this.element.querySelector('[data-role="speed-input"]')!;
+    this.speedSliderEl = this.element.querySelector('[data-role="speed-slider"]')!;
     this.loopBtn = this.element.querySelector('[data-action="toggle-loop"]')!;
     this.metronomeBtn = this.element.querySelector('[data-action="toggle-metronome"]')!;
 
@@ -164,6 +223,7 @@ export class PlayerView {
   }
 
   hide(): void {
+    this.closeSpeedPopover();
     this.element.classList.add('hidden');
   }
 
@@ -231,7 +291,34 @@ export class PlayerView {
   }
 
   setSpeed(ratio: number): void {
-    this.speedValueEl.textContent = `${Math.round(ratio * 100)}%`;
+    const percent = Math.round(ratio * 100);
+    this.currentSpeedPercent = percent;
+    this.speedValueEl.textContent = `${percent}%`;
+    if (document.activeElement !== this.speedInputEl) {
+      this.speedInputEl.value = String(percent);
+    }
+    this.speedSliderEl.value = String(percent);
+  }
+
+  private openSpeedPopover(): void {
+    this.isSpeedPopoverOpen = true;
+    this.speedInputEl.value = String(this.currentSpeedPercent);
+    this.speedSliderEl.value = String(this.currentSpeedPercent);
+    this.speedPopoverEl.classList.remove('hidden');
+    this.speedValueEl.setAttribute('aria-expanded', 'true');
+    document.addEventListener('mousedown', this.handleDocumentPointerDown);
+    document.addEventListener('keydown', this.handleDocumentKeyDown);
+    this.speedInputEl.focus();
+    this.speedInputEl.select();
+  }
+
+  private closeSpeedPopover(): void {
+    if (!this.isSpeedPopoverOpen) return;
+    this.isSpeedPopoverOpen = false;
+    this.speedPopoverEl.classList.add('hidden');
+    this.speedValueEl.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('mousedown', this.handleDocumentPointerDown);
+    document.removeEventListener('keydown', this.handleDocumentKeyDown);
   }
 
   setLooping(enabled: boolean): void {
@@ -351,13 +438,45 @@ export class PlayerView {
       this.callbacks.onNextBar();
     });
     this.element.querySelector('[data-action="speed-down"]')?.addEventListener('click', () => {
-      this.callbacks.onSpeedDelta(-5);
+      this.callbacks.onSpeedDelta(-1);
     });
     this.element.querySelector('[data-action="speed-up"]')?.addEventListener('click', () => {
-      this.callbacks.onSpeedDelta(5);
+      this.callbacks.onSpeedDelta(1);
     });
     this.speedValueEl.addEventListener('click', () => {
-      this.callbacks.onSpeedReset();
+      if (this.isSpeedPopoverOpen) {
+        this.closeSpeedPopover();
+      } else {
+        this.openSpeedPopover();
+      }
+    });
+    this.speedSliderEl.addEventListener('input', () => {
+      const val = Number(this.speedSliderEl.value);
+      this.speedInputEl.value = String(val);
+      this.callbacks.onSpeedSet(val);
+    });
+    this.speedInputEl.addEventListener('input', () => {
+      const val = Number(this.speedInputEl.value);
+      if (Number.isFinite(val) && val >= 10 && val <= 250) {
+        this.speedSliderEl.value = String(Math.round(val));
+      }
+    });
+    this.element.querySelector('[data-role="speed-form"]')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const val = Number(this.speedInputEl.value);
+      if (Number.isFinite(val)) {
+        this.callbacks.onSpeedSet(val);
+      }
+      this.closeSpeedPopover();
+    });
+    this.speedPopoverEl.querySelectorAll<HTMLButtonElement>('[data-speed-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const val = Number(btn.dataset.speedPreset);
+        if (Number.isFinite(val)) {
+          this.callbacks.onSpeedSet(val);
+        }
+        this.closeSpeedPopover();
+      });
     });
     this.loopBtn.addEventListener('click', () => {
       this.callbacks.onToggleLoop();

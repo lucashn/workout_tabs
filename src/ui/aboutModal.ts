@@ -1,5 +1,6 @@
 export class AboutModal {
   readonly element: HTMLElement;
+  private readonly panelEl: HTMLElement;
   private isOpen = false;
   private readonly handleKeyDown = (e: KeyboardEvent) => {
     if (e.key === 'Escape' && this.isOpen) {
@@ -71,6 +72,11 @@ export class AboutModal {
       </div>
     `;
 
+    this.panelEl = this.element.querySelector('.modal-panel')!;
+    this.panelEl.addEventListener('animationend', () => {
+      this.panelEl.classList.remove('is-opening');
+    });
+
     this.element.addEventListener('click', (e) => {
       if (e.target === this.element) {
         this.close();
@@ -85,11 +91,15 @@ export class AboutModal {
   open(): void {
     this.isOpen = true;
     this.element.classList.remove('hidden');
+    this.panelEl.classList.remove('is-opening');
+    void this.panelEl.offsetWidth;
+    this.panelEl.classList.add('is-opening');
     window.addEventListener('keydown', this.handleKeyDown);
   }
 
   close(): void {
     this.isOpen = false;
+    this.panelEl.classList.remove('is-opening');
     this.element.classList.add('hidden');
     window.removeEventListener('keydown', this.handleKeyDown);
   }

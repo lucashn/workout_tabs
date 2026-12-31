@@ -40,6 +40,7 @@ import {
 } from '../utils/device';
 import { exportBackup, importBackup } from '../storage/backup';
 import { AlphaTabController } from '../player/alphaTabController';
+import { clampSpeedPercent, stepSpeedPercent } from '../player/speedUtils';
 import {
   extractBarPositions,
   extractBeatKeys,
@@ -202,11 +203,8 @@ export class AppController {
       onStop: () => this.player.stop(),
       onPrevBar: () => this.navigateBar(-1),
       onNextBar: () => this.navigateBar(1),
-      onSpeedDelta: (delta) => this.adjustSpeed(delta),
-      onSpeedReset: () => {
-        this.player.setPlaybackSpeed(1);
-        this.playerView.setSpeed(1);
-      },
+      onSpeedDelta: (direction) => this.stepSpeed(direction),
+      onSpeedSet: (percent) => this.setSpeedPercent(percent),
       onToggleLoop: () => this.toggleLoop(),
       onToggleMetronome: () => this.toggleMetronome(),
       onOpenLoopWorkout: () => void this.openLoopWorkoutModal(),
@@ -433,8 +431,8 @@ export class AppController {
       onRewind: () => this.handleRewind(),
       onPrevBar: () => this.navigateBar(-1),
       onNextBar: () => this.navigateBar(1),
-      onSpeedUp: () => this.adjustSpeed(5),
-      onSpeedDown: () => this.adjustSpeed(-5),
+      onSpeedUp: () => this.stepSpeed(1),
+      onSpeedDown: () => this.stepSpeed(-1),
       onToggleLoop: () => this.toggleLoop(),
       onToggleMetronome: () => this.toggleMetronome(),
     });
@@ -722,10 +720,15 @@ export class AppController {
     this.playerView.fretboard.setActiveKeys(new Set());
   }
 
-  private adjustSpeed(deltaPercent: number): void {
+  private stepSpeed(direction: 1 | -1): void {
     const currentPercent = Math.round(this.player.getPlaybackSpeed() * 100);
-    const nextPercent = Math.max(10, Math.min(250, currentPercent + deltaPercent));
-    const ratio = nextPercent / 100;
+    const nextPercent = stepSpeedPercent(currentPercent, direction);
+    this.setSpeedPercent(nextPercent);
+  }
+
+  private setSpeedPercent(percent: number): void {
+    const clamped = clampSpeedPercent(percent);
+    const ratio = clamped / 100;
     this.player.setPlaybackSpeed(ratio);
     this.playerView.setSpeed(ratio);
   }

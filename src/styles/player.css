@@ -343,15 +343,15 @@
 }
 
 .speed-control {
+  position: relative;
   display: inline-flex;
   align-items: center;
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  overflow: hidden;
 }
 
-.speed-control button {
+.speed-control > button {
   min-width: 34px;
   min-height: 38px;
   display: inline-flex;
@@ -362,7 +362,17 @@
   color: var(--text-secondary);
 }
 
-.speed-control button:hover:not(:disabled) {
+.speed-control > button:first-of-type {
+  border-top-left-radius: calc(var(--radius-sm) - 1px);
+  border-bottom-left-radius: calc(var(--radius-sm) - 1px);
+}
+
+.speed-control > button:last-of-type {
+  border-top-right-radius: calc(var(--radius-sm) - 1px);
+  border-bottom-right-radius: calc(var(--radius-sm) - 1px);
+}
+
+.speed-control > button:hover:not(:disabled) {
   background: var(--surface-3);
   color: var(--text-primary);
 }
@@ -374,6 +384,68 @@
   min-width: 56px;
   text-align: center;
   color: var(--text-primary);
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+}
+
+.speed-popover {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: 244px;
+  background: var(--surface-1);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  padding: 12px;
+  z-index: 40;
+}
+
+.speed-popover-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.speed-popover-label {
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.speed-popover-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.speed-popover-number {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 36px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 0.96rem;
+}
+
+.speed-popover-slider {
+  margin: 0;
+}
+
+.speed-presets {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.speed-presets button {
+  padding: 0 4px;
+  min-height: 32px;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
 }
 
 .soundfont-status {
