@@ -1,4 +1,4 @@
-import type { TabMetadata, ThemeMode, WorkoutRecord } from '../types/models';
+import type { LibraryFolderRecord, TabMetadata, ThemeMode, WorkoutRecord } from '../types/models';
 import type { BuiltInTabDefinition } from '../samples/builtInTabs';
 import { escapeHtml, formatRelativeDate } from '../utils/formatters';
 import { setElementTooltip } from '../utils/tooltips';
@@ -16,6 +16,8 @@ export interface HomeViewCallbacks {
   onOpenAbout: () => void;
   onExportBackup: () => void;
   onImportBackup: () => void;
+  onAddLibraryFolder: () => void;
+  onRemoveLibraryFolder: (folderId: string) => void;
 }
 
 export interface HomeViewData {
@@ -23,6 +25,8 @@ export interface HomeViewData {
   allTabs: Map<string, TabMetadata>;
   workouts: WorkoutRecord[];
   samples: BuiltInTabDefinition[];
+  libraryFolders: LibraryFolderRecord[];
+  supportsFolders: boolean;
   theme: ThemeMode;
 }
 
@@ -36,6 +40,8 @@ export class HomeView {
   private readonly workoutsCountEl: HTMLSpanElement;
   private readonly searchInputEl: HTMLInputElement;
   private readonly listContainerEl: HTMLDivElement;
+  private readonly foldersSectionEl: HTMLElement;
+  private readonly foldersChipsEl: HTMLDivElement;
   private readonly samplesGridEl: HTMLDivElement;
 
   private activeSection: HomeTabSection = 'recents';
@@ -47,6 +53,8 @@ export class HomeView {
     allTabs: new Map(),
     workouts: [],
     samples: [],
+    libraryFolders: [],
+    supportsFolders: false,
     theme: 'dark',
   };
 
@@ -60,7 +68,6 @@ export class HomeView {
           <img src="./favicon.svg" alt="Workout Tabs" />
           <div>
             <h1>Workout Tabs</h1>
-            <span>Tocador de tablaturas com suporte a Workouts.</span>
           </div>
         </div>
         <div class="home-actions">
@@ -118,13 +125,26 @@ export class HomeView {
 
         <div data-role="home-list"></div>
 
+        <section class="library-folders-section hidden" data-role="folders-section">
+          <h2>Pastas de Backing Tracks (.mp3)</h2>
+          <div class="library-folders-card">
+            <div class="library-folders-header">
+              <p class="library-folders-hint">Vincule pastas locais para detectar automaticamente arquivos <code>.mp3</code> com o mesmo nome das tablaturas.</p>
+              <button type="button" class="btn btn-secondary btn-sm" data-action="add-folder" title="Vincular uma pasta local para localizar arquivos .mp3 automaticamente">
+                📁 Vincular pasta
+              </button>
+            </div>
+            <div class="library-folders-chips" data-role="folders-chips"></div>
+          </div>
+        </section>
+
         <section class="samples-section">
           <h2>Exemplos</h2>
           <div class="card-grid" data-role="samples-grid"></div>
         </section>
 
         <p class="home-drop-hint">
-          Formatos suportados: .gp, .gp3, .gp4, .gp5, .gpx, .gtp, .xml, .musicxml, .mxl, .cap, .tex — arraste um arquivo para qualquer lugar da janela.
+          Formatos suportados: .gp, .gp3, .gp4, .gp5, .gpx, .gtp, .xml, .musicxml, .mxl, .cap, .tex — arraste tablaturas (com .mp3 opcional ou uma pasta) para qualquer lugar da janela.
         </p>
       </main>
     `;
@@ -136,6 +156,8 @@ export class HomeView {
     this.workoutsCountEl = this.element.querySelector('[data-role="workouts-count"]')!;
     this.searchInputEl = this.element.querySelector('[data-role="search"]')!;
     this.listContainerEl = this.element.querySelector('[data-role="home-list"]')!;
+    this.foldersSectionEl = this.element.querySelector('[data-role="folders-section"]')!;
+    this.foldersChipsEl = this.element.querySelector('[data-role="folders-chips"]')!;
     this.samplesGridEl = this.element.querySelector('[data-role="samples-grid"]')!;
 
     this.element.addEventListener('click', this.handleClick);
@@ -171,10 +193,33 @@ export class HomeView {
     this.data = data;
     this.syncChrome();
     this.renderList();
+    this.renderFolders();
     if (this.renderedSamplesRef !== data.samples) {
       this.renderedSamplesRef = data.samples;
       this.renderSamples();
     }
+  }
+
+  private renderFolders(): void {
+    this.foldersSectionEl.classList.toggle('hidden', !this.data.supportsFolders);
+    if (!this.data.supportsFolders) return;
+
+    if (this.data.libraryFolders.length === 0) {
+      this.foldersChipsEl.innerHTML = `<span class="library-folders-empty">Nenhuma pasta vinculada ainda.</span>`;
+      return;
+    }
+
+    this.foldersChipsEl.innerHTML = this.data.libraryFolders
+      .map(
+        (folder) => `
+          <span class="folder-chip">
+            <span aria-hidden="true">📁</span>
+            <span>${escapeHtml(folder.name)}</span>
+            <button type="button" class="folder-chip-remove" data-remove-folder="${escapeHtml(folder.id)}" title="Desvincular pasta ${escapeHtml(folder.name)}" aria-label="Desvincular pasta ${escapeHtml(folder.name)}">✕</button>
+          </span>
+        `
+      )
+      .join('');
   }
 
   private syncChrome(): void {
@@ -246,7 +291,8 @@ export class HomeView {
           return (
             w.name.toLowerCase().includes(q) ||
             (tab?.title.toLowerCase().includes(q) ?? false) ||
-            (tab?.artist.toLowerCase().includes(q) ?? false)
+            (tab?.artist.toLowerCase().includes(q) ?? false) ||
+            (tab?.fileName.toLowerCase().includes(q) ?? false)
           );
         })
       : this.data.workouts;
@@ -261,7 +307,7 @@ export class HomeView {
           <p>
             ${query
               ? 'Tente outro termo de busca ou limpe o campo acima.'
-              : 'Abra um arquivo Guitar Pro / MusicXML / AlphaTex ou experimente os exemplos embutidos logo abaixo.'}
+              : 'Abra um arquivo Guitar Pro / MusicXML / AlphaTex ou experimente os exemplos embutidos.'}
           </p>
           ${!query
             ? `<button type="button" class="btn btn-primary" data-action="open-file" title="Abrir arquivo de tablatura do dispositivo">Abrir Tablatura</button>`
@@ -300,6 +346,9 @@ export class HomeView {
                 <div class="card-meta">
                   <span class="badge">${tab.tracks.length} ${tab.tracks.length === 1 ? 'trilha' : 'trilhas'}</span>
                   <span class="badge">${tab.barCount} compassos</span>
+                  ${tab.backingTrack
+                    ? `<span class="badge" title="Backing track: ${escapeHtml(tab.backingTrack.fileName)}">🎵 Áudio</span>`
+                    : ''}
                   ${workoutCount > 0
                     ? `<span class="badge badge-accent">${workoutCount} ${workoutCount === 1 ? 'workout' : 'workouts'}</span>`
                     : ''}
@@ -348,9 +397,6 @@ export class HomeView {
 
     return `
       <div class="workouts-section-content">
-        <div class="workouts-actions-bar">
-          ${backupButtons}
-        </div>
         <div class="card-grid">
           ${items
             .map((w) => {
@@ -388,6 +434,9 @@ export class HomeView {
             })
             .join('')}
         </div>
+        <div class="workouts-actions-bar">
+          ${backupButtons}
+        </div>
       </div>
     `;
   }
@@ -419,6 +468,7 @@ export class HomeView {
       return;
     }
     if (d.deleteWorkout) return this.callbacks.onDeleteWorkout(d.deleteWorkout);
+    if (d.removeFolder) return this.callbacks.onRemoveLibraryFolder(d.removeFolder);
 
     switch (d.action) {
       case 'open-file':
@@ -435,6 +485,9 @@ export class HomeView {
         break;
       case 'import-backup':
         this.callbacks.onImportBackup();
+        break;
+      case 'add-folder':
+        this.callbacks.onAddLibraryFolder();
         break;
     }
   };

@@ -7,6 +7,11 @@ export interface TrackSummary {
 
 export type TabFormat = 'binary' | 'alphatex';
 
+export interface BackingTrackLinkMeta {
+  fileName: string;
+  offsetMs: number;
+}
+
 export interface TabRecord {
   id: string;
   fileName: string;
@@ -21,6 +26,44 @@ export interface TabRecord {
   lastOpenedAt: number;
   createdAt: number;
   isBuiltIn?: boolean;
+  backingTrack?: BackingTrackLinkMeta;
+}
+
+export interface BackingTrackHandleRecord {
+  tabId: string;
+  fileName: string;
+  handle?: FileSystemFileHandle;
+  offsetMs: number;
+  updatedAt: number;
+}
+
+export interface LibraryFolderRecord {
+  id: string;
+  name: string;
+  handle: FileSystemDirectoryHandle;
+  addedAt: number;
+}
+
+export type BackingTrackUiStatus =
+  | 'none'
+  | 'loading'
+  | 'loaded'
+  | 'embedded'
+  | 'needs-permission'
+  | 'needs-reselect'
+  | 'error';
+
+export interface BackingTrackState {
+  status: BackingTrackUiStatus;
+  fileName: string | null;
+  isEmbedded: boolean;
+  mediaEnabled: boolean;
+  mediaVolume: number;
+  synthesizerEnabled: boolean;
+  synthesizerVolume: number;
+  offsetMs: number;
+  hasNativeSyncPoints: boolean;
+  errorMessage?: string;
 }
 
 export type TabMetadata = Omit<TabRecord, 'data'>;

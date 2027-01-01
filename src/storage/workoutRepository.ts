@@ -54,9 +54,10 @@ export async function deleteWorkout(id: string): Promise<{ cleanedOrphanTab: boo
   if (remaining.length === 0) {
     const tab = await idbGet<TabMetadata>('tabs', existing.tabId);
     if (tab && !tab.inRecents) {
-      await runTx(['tabs', 'tabBlobs'], 'readwrite', (tx) => {
+      await runTx(['tabs', 'tabBlobs', 'backingTracks'], 'readwrite', (tx) => {
         tx.objectStore('tabs').delete(existing.tabId);
         tx.objectStore('tabBlobs').delete(existing.tabId);
+        tx.objectStore('backingTracks').delete(existing.tabId);
       });
       return { cleanedOrphanTab: true };
     }

@@ -15,6 +15,8 @@ export interface WorkoutPlayerAdapter {
   play(): void;
   pause(): void;
   stop(): void;
+  isBackingTrackActive?: () => boolean;
+  startExternalCountIn?: (speedRatio: number, onComplete: () => void) => () => void;
 }
 
 export type WorkoutStatus = 'idle' | 'playing' | 'paused' | 'completed';
@@ -117,6 +119,7 @@ export class WorkoutEngine {
   private stoppedAtStepStart = false;
   private prevMetronomeEnabled = false;
   private prevPlaybackSpeed = 1;
+  private cancelPendingCountIn: (() => void) | null = null;
 
   constructor(adapter: WorkoutPlayerAdapter, callbacks: WorkoutEngineCallbacks = {}) {
     this.adapter = adapter;
@@ -157,12 +160,18 @@ export class WorkoutEngine {
 
   pause(): void {
     if (this.state.status !== 'playing') return;
+    const wasExternalCountIn = this.cancelPendingCountIn !== null;
+    this.cancelExternalCountIn();
+    if (wasExternalCountIn) {
+      this.stoppedAtStepStart = true;
+    }
     this.adapter.pause();
     this.updateState({ status: 'paused', isCountingIn: false });
   }
 
   stop(): void {
     if (this.state.status !== 'playing' && this.state.status !== 'paused') return;
+    this.cancelExternalCountIn();
     this.adapter.stop();
     this.adapter.seekToTick(this.startTick);
     this.stoppedAtStepStart = true;
@@ -261,6 +270,7 @@ export class WorkoutEngine {
 
   exit(): void {
     if (this.state.status === 'idle') return;
+    this.cancelExternalCountIn();
     const prevWorkout = this.state.workout;
     this.adapter.stop();
     this.adapter.clearBarRange();
@@ -293,14 +303,32 @@ export class WorkoutEngine {
     this.beginCurrentStepPlayback(true);
   }
 
+  private cancelExternalCountIn(): void {
+    this.cancelPendingCountIn?.();
+    this.cancelPendingCountIn = null;
+  }
+
   private beginCurrentStepPlayback(withCountIn: boolean): void {
+    this.cancelExternalCountIn();
     const speedRatio = this.state.currentSpeed / 100;
     const shouldLoop = this.state.repeatsPerStep > 1;
     this.adapter.stop();
     this.adapter.setPlaybackSpeed(speedRatio);
-    this.adapter.setCountIn(withCountIn);
     this.adapter.setLooping(shouldLoop);
     this.adapter.seekToTick(this.startTick);
+
+    if (withCountIn && this.adapter.isBackingTrackActive?.() && this.adapter.startExternalCountIn) {
+      this.adapter.setCountIn(false);
+      this.cancelPendingCountIn = this.adapter.startExternalCountIn(speedRatio, () => {
+        this.cancelPendingCountIn = null;
+        if (this.state.status !== 'playing') return;
+        this.updateState({ isCountingIn: false });
+        this.adapter.play();
+      });
+      return;
+    }
+
+    this.adapter.setCountIn(withCountIn);
     this.adapter.play();
   }
 

@@ -3,18 +3,55 @@ import type {
   NotationProfile,
   PlaybackBarRange,
   PlayerLayoutMode,
+  TabFormat,
   TabRecord,
   ThemeMode,
 } from '../types/models';
 import { applyAlphaTabTheme } from './themeColors';
 import { MixerController } from './mixerController';
 import { clampZoom } from '../storage/preferences';
+import { clampBackingTrackOffsetMs } from '../storage/backingTrackStore';
+import {
+  findBarNumberForTick,
+  findBarRangeForTicks,
+  findStartTickForBar,
+  findTickRangeForBars,
+  type TickBarEntry,
+} from './barTickMapper';
 
 export class LoadCancelledError extends Error {
   constructor() {
     super('Carregamento substituído por outra tablatura.');
     this.name = 'LoadCancelledError';
   }
+}
+
+export function parseTabScore(
+  format: TabFormat,
+  data: ArrayBuffer,
+  settings?: alphaTab.Settings
+): alphaTab.model.Score {
+  if (data.byteLength === 0) {
+    throw new Error('Arquivo vazio.');
+  }
+  const effectiveSettings = settings ?? new alphaTab.Settings();
+  let score: alphaTab.model.Score;
+  if (format === 'alphatex') {
+    const tex = new TextDecoder().decode(new Uint8Array(data));
+    if (!tex.trim()) {
+      throw new Error('Arquivo AlphaTex vazio.');
+    }
+    score = alphaTab.importer.ScoreLoader.loadAlphaTex(tex, effectiveSettings);
+  } else {
+    score = alphaTab.importer.ScoreLoader.loadScoreFromBytes(
+      new Uint8Array(data),
+      effectiveSettings
+    );
+  }
+  if (!score || score.tracks.length === 0 || score.masterBars.length === 0) {
+    throw new Error('A tablatura não contém trilhas ou compassos válidos.');
+  }
+  return score;
 }
 
 export interface AlphaTabControllerEvents {
@@ -41,6 +78,8 @@ export class AlphaTabController {
 
   private api: alphaTab.AlphaTabApi | null = null;
   private currentScore: alphaTab.model.Score | null = null;
+  private cachedTickCacheRef: alphaTab.midi.MidiTickLookup | null = null;
+  private cachedTickBarEntries: TickBarEntry[] = [];
   private selectedTrackIndex = 0;
   private currentTheme: ThemeMode = 'dark';
   private currentZoom = 1.5;
@@ -53,6 +92,14 @@ export class AlphaTabController {
   private playerReady = false;
   private audioReadyResolvers: Array<() => void> = [];
   private pendingCustomSoundFont: ArrayBuffer | null = null;
+  private embeddedBackingTrack: alphaTab.model.BackingTrack | undefined;
+  private hasExternalBackingTrack = false;
+  private nativeSyncPoints = false;
+  private backingTrackOffsetMs = 0;
+  private mediaEnabled = true;
+  private mediaVolume = 1.0;
+  private synthesizerEnabled = true;
+  private synthesizerVolume = 1.0;
   private pendingLoad: {
     loadedScore: alphaTab.model.Score | null;
     resolve: (score: alphaTab.model.Score) => void;
@@ -167,6 +214,60 @@ export class AlphaTabController {
     return this.currentScore?.masterBars.length ?? 0;
   }
 
+  hasLoadedBackingTrack(): boolean {
+    return this.hasExternalBackingTrack || Boolean(this.embeddedBackingTrack?.rawAudioFile?.length);
+  }
+
+  isEmbeddedBackingTrackActive(): boolean {
+    return !this.hasExternalBackingTrack && Boolean(this.embeddedBackingTrack?.rawAudioFile?.length);
+  }
+
+  hasNativeSyncPoints(): boolean {
+    return this.nativeSyncPoints;
+  }
+
+  isMediaEnabled(): boolean {
+    return this.mediaEnabled;
+  }
+
+  getMediaVolume(): number {
+    return this.mediaVolume;
+  }
+
+  isSynthesizerEnabled(): boolean {
+    return this.synthesizerEnabled;
+  }
+
+  getSynthesizerVolume(): number {
+    return this.synthesizerVolume;
+  }
+
+  getBackingTrackOffsetMs(): number {
+    return this.backingTrackOffsetMs;
+  }
+
+  isBackingTrackDrivingPlayback(): boolean {
+    return this.hasLoadedBackingTrack() && this.mediaEnabled;
+  }
+
+  getBarTimingInfo(barNumber: number): { bpm: number; beatsPerBar: number } {
+    const score = this.currentScore;
+    if (!score || score.masterBars.length === 0) {
+      return { bpm: 120, beatsPerBar: 4 };
+    }
+    const idx = Math.max(0, Math.min(score.masterBars.length - 1, barNumber - 1));
+    let bpm = score.tempo || 120;
+    for (let i = 0; i <= idx; i++) {
+      const automations = score.masterBars[i].tempoAutomations;
+      if (automations && automations.length > 0) {
+        bpm = automations[automations.length - 1].value || bpm;
+      }
+    }
+    const bar = score.masterBars[idx];
+    const beatsPerBar = bar.timeSignatureNumerator > 0 ? bar.timeSignatureNumerator : 4;
+    return { bpm, beatsPerBar };
+  }
+
   setPendingCustomSoundFont(data: ArrayBuffer | null): void {
     this.pendingCustomSoundFont = data;
   }
@@ -181,7 +282,7 @@ export class AlphaTabController {
     settings.display.staveProfile = this.mapStaveProfile(this.notationProfile);
     settings.display.layoutMode = this.mapLayoutMode(this.layoutMode);
     settings.display.scale = this.currentZoom;
-    settings.player.enablePlayer = true;
+    settings.player.playerMode = alphaTab.PlayerMode.EnabledBackingTrackWithSynthesizer;
     settings.player.enableCursor = true;
     settings.player.enableUserInteraction = true;
     settings.player.scrollElement = this.scrollElement;
@@ -200,7 +301,27 @@ export class AlphaTabController {
 
     api.scoreLoaded.on((score) => {
       this.currentScore = score;
+      this.cachedTickCacheRef = null;
+      this.cachedTickBarEntries = [];
       this.selectedTrackIndex = 0;
+      this.hasExternalBackingTrack = false;
+      this.embeddedBackingTrack = score.backingTrack?.rawAudioFile?.length
+        ? score.backingTrack
+        : undefined;
+      this.nativeSyncPoints = score.masterBars.some(
+        (mb) => Boolean(mb.syncPoints && mb.syncPoints.length > 0)
+      );
+      this.backingTrackOffsetMs = 0;
+      this.mediaEnabled = true;
+      this.synthesizerEnabled = true;
+      if (!this.embeddedBackingTrack) {
+        this.unloadBackingTrackAudioElement();
+      }
+      this.syncMediaEnabledToApi();
+      api.isSynthesizerEnabled = true;
+      api.mediaVolume = this.mediaVolume;
+      api.synthesizerVolume = this.synthesizerVolume;
+
       this.mixer.resetForScore(score.tracks);
       this.events.onScoreLoaded?.(score);
       if (this.pendingLoad) {
@@ -223,6 +344,10 @@ export class AlphaTabController {
     api.playerReady.on(() => {
       this.playerReady = true;
       api.masterVolume = this.mixer.getMasterVolume();
+      api.mediaVolume = this.mediaVolume;
+      api.synthesizerVolume = this.synthesizerVolume;
+      this.syncMediaEnabledToApi();
+      api.isSynthesizerEnabled = this.synthesizerEnabled;
       this.flushAudioReady();
     });
 
@@ -292,7 +417,14 @@ export class AlphaTabController {
     this.api.render();
   }
 
-  async loadTab(tab: TabRecord): Promise<alphaTab.model.Score> {
+  parseTabScore(format: TabFormat, data: ArrayBuffer): alphaTab.model.Score {
+    return parseTabScore(format, data, this.api?.settings);
+  }
+
+  async loadTab(
+    tab: TabRecord,
+    preParsedScore?: alphaTab.model.Score
+  ): Promise<alphaTab.model.Score> {
     this.init();
     const api = this.api;
     if (!api) throw new Error('AlphaTab não inicializado.');
@@ -303,6 +435,10 @@ export class AlphaTabController {
     api.playbackRange = null;
     api.isLooping = false;
     api.playbackSpeed = 1;
+    this.hasExternalBackingTrack = false;
+    this.embeddedBackingTrack = undefined;
+    this.syncMediaEnabledToApi();
+    this.unloadBackingTrackAudioElement();
     this.scrollElement.scrollLeft = 0;
     this.scrollElement.scrollTop = 0;
     this.transposeSemitones = 0;
@@ -311,11 +447,19 @@ export class AlphaTabController {
       this.pendingLoad = { loadedScore: null, resolve, reject };
     });
 
-    if (tab.format === 'alphatex') {
+    if (preParsedScore) {
+      const accepted = api.load(preParsedScore, [0]);
+      if (!accepted) {
+        this.settlePendingLoad({ error: new Error('Não foi possível iniciar o carregamento da tablatura.') });
+      }
+    } else if (tab.format === 'alphatex') {
       const tex = new TextDecoder().decode(new Uint8Array(tab.data));
       api.tex(tex, [0]);
     } else {
-      api.load(new Uint8Array(tab.data), [0]);
+      const accepted = api.load(new Uint8Array(tab.data), [0]);
+      if (!accepted) {
+        this.settlePendingLoad({ error: new Error('Formato de arquivo não reconhecido pelo alphaTab.') });
+      }
     }
 
     return promise;
@@ -402,15 +546,156 @@ export class AlphaTabController {
 
   private applyTransposeToApi(): void {
     if (!this.api || !this.currentScore) return;
-    // Apply live audio-only pitch transposition to non-percussion tracks without altering the tab notation
+    // Transposition only applies to synthesizer; force 0 while backing track is active so they stay in tune
+    const effective = this.isBackingTrackDrivingPlayback() ? 0 : this.transposeSemitones;
     const melodicTracks = this.currentScore.tracks.filter(
       (track) =>
         track.playbackInfo.primaryChannel !== 9 &&
         !track.staves.every((stave) => stave.isPercussion)
     );
     if (melodicTracks.length > 0) {
-      this.api.changeTrackTranspositionPitch(melodicTracks, this.transposeSemitones);
+      this.api.changeTrackTranspositionPitch(melodicTracks, effective);
     }
+  }
+
+  private syncMediaEnabledToApi(): void {
+    if (!this.api) return;
+    // alphaTab's play() starts its <audio> backing track output whenever isMediaEnabled is true,
+    // even if the newly loaded score has no backing track. Keep media disabled when none is loaded.
+    this.api.isMediaEnabled = this.hasLoadedBackingTrack() && this.mediaEnabled;
+  }
+
+  private unloadBackingTrackAudioElement(): void {
+    const output = this.api?.player?.output as { audioElement?: HTMLAudioElement } | undefined;
+    const audioEl = output?.audioElement;
+    if (!audioEl) return;
+    audioEl.pause();
+    const prevSrc = audioEl.getAttribute('src');
+    if (prevSrc) {
+      if (prevSrc.startsWith('blob:')) {
+        URL.revokeObjectURL(prevSrc);
+      }
+      audioEl.removeAttribute('src');
+      audioEl.load();
+    }
+  }
+
+  setExternalBackingTrack(data: Uint8Array, offsetMs = 0): void {
+    if (!this.api || !this.currentScore) return;
+    const bt = new alphaTab.model.BackingTrack();
+    bt.rawAudioFile = data;
+    this.currentScore.backingTrack = bt;
+    this.hasExternalBackingTrack = true;
+    this.mediaEnabled = true;
+    this.synthesizerEnabled = true;
+    this.api.isSynthesizerEnabled = true;
+    this.api.mediaVolume = this.mediaVolume;
+    this.api.synthesizerVolume = this.synthesizerVolume;
+    this.api.player?.loadBackingTrack(this.currentScore);
+    this.syncMediaEnabledToApi();
+    this.setBackingTrackOffsetMs(offsetMs);
+    this.applyTransposeToApi();
+  }
+
+  clearExternalBackingTrack(): void {
+    if (!this.api || !this.currentScore) return;
+    this.hasExternalBackingTrack = false;
+    this.currentScore.backingTrack = this.embeddedBackingTrack;
+    if (!this.embeddedBackingTrack) {
+      this.syncMediaEnabledToApi();
+      this.unloadBackingTrackAudioElement();
+      this.api.player?.loadBackingTrack(this.currentScore);
+    } else {
+      this.api.player?.loadBackingTrack(this.currentScore);
+      this.syncMediaEnabledToApi();
+    }
+    if (!this.nativeSyncPoints) {
+      this.setBackingTrackOffsetMs(0);
+    }
+    this.applyTransposeToApi();
+  }
+
+  setMediaEnabled(enabled: boolean): void {
+    this.mediaEnabled = enabled;
+    this.syncMediaEnabledToApi();
+    this.applyTransposeToApi();
+  }
+
+  setMediaVolume(volume: number): number {
+    const clamped = Math.round(Math.max(0, Math.min(1, volume)) * 20) / 20;
+    this.mediaVolume = clamped;
+    if (this.api) {
+      this.api.mediaVolume = clamped;
+    }
+    return clamped;
+  }
+
+  setSynthesizerEnabled(enabled: boolean): void {
+    this.synthesizerEnabled = enabled;
+    if (this.api) {
+      this.api.isSynthesizerEnabled = enabled;
+    }
+  }
+
+  setSynthesizerVolume(volume: number): number {
+    const clamped = Math.round(Math.max(0, Math.min(1, volume)) * 20) / 20;
+    this.synthesizerVolume = clamped;
+    if (this.api) {
+      this.api.synthesizerVolume = clamped;
+    }
+    return clamped;
+  }
+
+  setBackingTrackOffsetMs(offsetMs: number): number {
+    const clamped = clampBackingTrackOffsetMs(offsetMs);
+    this.backingTrackOffsetMs = clamped;
+
+    if (!this.api || !this.currentScore || this.nativeSyncPoints) {
+      return clamped;
+    }
+
+    const firstBar = this.currentScore.masterBars[0];
+    if (!firstBar) return clamped;
+
+    if (clamped === 0) {
+      firstBar.syncPoints = undefined;
+    } else {
+      const syncAuto = new alphaTab.model.Automation();
+      syncAuto.type = alphaTab.model.AutomationType.SyncPoint;
+      syncAuto.ratioPosition = 0;
+      const syncData = new alphaTab.model.SyncPointData();
+      syncData.barOccurence = 0;
+      syncData.millisecondOffset = clamped;
+      syncAuto.syncPointValue = syncData;
+      firstBar.syncPoints = [syncAuto];
+    }
+
+    this.api.updateSyncPoints();
+    return clamped;
+  }
+
+  private getTickBarEntries(): readonly TickBarEntry[] {
+    const tickCache = this.api?.tickCache ?? null;
+    if (tickCache && tickCache.masterBars.length > 0) {
+      if (this.cachedTickCacheRef !== tickCache) {
+        this.cachedTickCacheRef = tickCache;
+        this.cachedTickBarEntries = tickCache.masterBars.map((entry) => ({
+          barIndex: entry.masterBar.index,
+          start: entry.start,
+          end: entry.end,
+        }));
+      }
+      return this.cachedTickBarEntries;
+    }
+
+    this.cachedTickCacheRef = null;
+    const scoreBars = this.currentScore?.masterBars;
+    if (!scoreBars || scoreBars.length === 0) return [];
+    return scoreBars.map((bar) => ({
+      barIndex: bar.index,
+      start: bar.start,
+      end: bar.start + bar.calculateDuration(),
+    }));
   }
 
   setPlaybackRangeByBars(startBar: number, endBar: number): { startTick: number; endTick: number } {
@@ -420,10 +705,13 @@ export class AlphaTabController {
     const maxBar = this.currentScore.masterBars.length;
     const s = Math.max(1, Math.min(maxBar, startBar));
     const e = Math.max(s, Math.min(maxBar, endBar));
+
+    const entries = this.getTickBarEntries();
+    const resolved = findTickRangeForBars(entries, s, e);
     const startMasterBar = this.currentScore.masterBars[s - 1];
     const endMasterBar = this.currentScore.masterBars[e - 1];
-    const startTick = startMasterBar.start;
-    const endTick = endMasterBar.start + endMasterBar.calculateDuration();
+    const startTick = resolved?.startTick ?? startMasterBar.start;
+    const endTick = resolved?.endTick ?? endMasterBar.start + endMasterBar.calculateDuration();
 
     const range = new alphaTab.synth.PlaybackRange();
     range.startTick = startTick;
@@ -439,28 +727,19 @@ export class AlphaTabController {
   }
 
   getBarNumberFromTick(tick: number): number {
-    if (!this.currentScore || this.currentScore.masterBars.length === 0) return 1;
-    const bars = this.currentScore.masterBars;
-    let lo = 0;
-    let hi = bars.length - 1;
-    let ans = 0;
-    while (lo <= hi) {
-      const mid = (lo + hi) >>> 1;
-      if (bars[mid].start <= tick) {
-        ans = mid;
-        lo = mid + 1;
-      } else {
-        hi = mid - 1;
-      }
-    }
-    return ans + 1;
+    const entries = this.getTickBarEntries();
+    if (entries.length === 0) return 1;
+    return findBarNumberForTick(entries, tick);
   }
 
   seekToBar(barNumber: number): void {
     if (!this.api || !this.currentScore || this.currentScore.masterBars.length === 0) return;
     const maxBar = this.currentScore.masterBars.length;
     const clamped = Math.max(1, Math.min(maxBar, barNumber));
-    this.api.tickPosition = this.currentScore.masterBars[clamped - 1].start;
+    const entries = this.getTickBarEntries();
+    const startTick =
+      findStartTickForBar(entries, clamped) ?? this.currentScore.masterBars[clamped - 1].start;
+    this.api.tickPosition = startTick;
   }
 
   seekToTick(tick: number): void {
@@ -512,6 +791,8 @@ export class AlphaTabController {
       this.resizeTimer = null;
     }
     this.playerReady = false;
+    this.cachedTickCacheRef = null;
+    this.cachedTickBarEntries = [];
     this.resolveAllAudioReady();
     this.settlePendingLoad({ error: new LoadCancelledError() });
     this.api?.destroy();
@@ -537,11 +818,8 @@ export class AlphaTabController {
   }
 
   private ticksToBarRange(startTick: number, endTick: number): PlaybackBarRange | null {
-    if (!this.currentScore || this.currentScore.masterBars.length === 0) return null;
-    const startBar = this.getBarNumberFromTick(startTick);
-    const adjustedEnd = Math.max(startTick, endTick - 1);
-    const endBar = Math.max(startBar, this.getBarNumberFromTick(adjustedEnd));
-    return { startBar, endBar };
+    const entries = this.getTickBarEntries();
+    return findBarRangeForTicks(entries, startTick, endTick);
   }
 
   private mapStaveProfile(profile: NotationProfile): alphaTab.StaveProfile {

@@ -1,4 +1,4 @@
-import type { TrackSummary } from '../types/models';
+import type { BackingTrackState, TrackSummary } from '../types/models';
 import type { WorkoutRuntimeState } from '../workouts/workoutEngine';
 import { escapeHtml, formatEffectiveBpm, formatZoomPercent } from '../utils/formatters';
 import { setElementTooltip } from '../utils/tooltips';
@@ -10,6 +10,8 @@ export interface PlayerViewCallbacks {
   onZoomChange: (delta: number) => void;
   onZoomReset: () => void;
   onToggleFretboard: () => void;
+  onBackingTrackQuickAction: () => void;
+  onReconnectBackingTrack: () => void;
   onOpenOptions: () => void;
   onPlayPause: () => void;
   onRewind: () => void;
@@ -38,11 +40,15 @@ export class PlayerView {
   private readonly subtitleEl: HTMLParagraphElement;
   private readonly trackSelectEl: HTMLSelectElement;
   private readonly zoomValueEl: HTMLButtonElement;
+  private readonly backingTrackBtn: HTMLButtonElement;
   private readonly fretboardBtn: HTMLButtonElement;
   private readonly loadingOverlayEl: HTMLDivElement;
   private readonly loadingTextEl: HTMLSpanElement;
   private readonly soundfontStatusEl: HTMLSpanElement;
   private readonly landscapeHintEl: HTMLDivElement;
+  private readonly backingTrackBannerEl: HTMLDivElement;
+  private readonly backingTrackBannerTextEl: HTMLSpanElement;
+  private readonly backingTrackBannerBtnEl: HTMLButtonElement;
   private readonly workoutBarEl: HTMLDivElement;
   private readonly workoutTitleEl: HTMLSpanElement;
   private readonly workoutCountInEl: HTMLSpanElement;
@@ -109,6 +115,7 @@ export class PlayerView {
         </div>
 
         <div class="player-topbar-right">
+          <button type="button" class="btn-icon hidden" data-action="backing-track-quick" title="Backing Track" aria-label="Backing Track">🎵</button>
           <button type="button" class="btn-icon is-active" data-action="toggle-fretboard" title="Mostrar/ocultar braço" aria-label="Mostrar ou ocultar braço">🎸</button>
           <button type="button" class="btn-icon" data-action="open-options" title="Opções e Mixer" aria-label="Opções e Mixer">☰</button>
         </div>
@@ -117,6 +124,14 @@ export class PlayerView {
       <div class="landscape-hint-banner hidden" data-role="landscape-hint" role="status">
         <span>📱↻ Para melhor visualização da tablatura no celular, gire o aparelho para o modo horizontal.</span>
         <button type="button" class="btn btn-secondary btn-sm" data-action="dismiss-landscape-hint" title="Fechar aviso">Entendi</button>
+      </div>
+
+      <div class="backing-track-banner hidden" data-role="bt-banner" role="status">
+        <span data-role="bt-banner-text"></span>
+        <div class="backing-track-banner-actions">
+          <button type="button" class="btn btn-primary btn-sm" data-action="bt-reconnect" data-role="bt-banner-btn" title="Reconectar arquivo de áudio">Reconectar</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-action="dismiss-bt-banner" title="Dispensar aviso">Ignorar</button>
+        </div>
       </div>
 
       <div class="player-fretboard-wrap" data-role="fretboard-wrap"></div>
@@ -228,6 +243,7 @@ export class PlayerView {
     this.subtitleEl = this.element.querySelector('[data-role="subtitle"]')!;
     this.trackSelectEl = this.element.querySelector('[data-role="track-select"]')!;
     this.zoomValueEl = this.element.querySelector('[data-action="zoom-reset"]')!;
+    this.backingTrackBtn = this.element.querySelector('[data-action="backing-track-quick"]')!;
     this.fretboardBtn = this.element.querySelector('[data-action="toggle-fretboard"]')!;
     this.scrollViewport = this.element.querySelector('[data-role="scroll-viewport"]')!;
     this.alphaTabHost = this.element.querySelector('[data-role="alphatab-host"]')!;
@@ -235,6 +251,9 @@ export class PlayerView {
     this.loadingTextEl = this.element.querySelector('[data-role="loading-text"]')!;
     this.soundfontStatusEl = this.element.querySelector('[data-role="sf-status"]')!;
     this.landscapeHintEl = this.element.querySelector('[data-role="landscape-hint"]')!;
+    this.backingTrackBannerEl = this.element.querySelector('[data-role="bt-banner"]')!;
+    this.backingTrackBannerTextEl = this.element.querySelector('[data-role="bt-banner-text"]')!;
+    this.backingTrackBannerBtnEl = this.element.querySelector('[data-role="bt-banner-btn"]')!;
     this.workoutBarEl = this.element.querySelector('[data-role="workout-bar"]')!;
     this.workoutTitleEl = this.element.querySelector('[data-role="w-title"]')!;
     this.workoutCountInEl = this.element.querySelector('[data-role="w-countin"]')!;
@@ -262,6 +281,9 @@ export class PlayerView {
     };
     this.playerActions = {
       'dismiss-landscape-hint': () => this.setLandscapeHintVisible(false),
+      'dismiss-bt-banner': () => this.backingTrackBannerEl.classList.add('hidden'),
+      'bt-reconnect': () => this.callbacks.onReconnectBackingTrack(),
+      'backing-track-quick': () => this.callbacks.onBackingTrackQuickAction(),
       back: () => this.callbacks.onBackHome(),
       'zoom-out': () => this.callbacks.onZoomChange(-0.1),
       'zoom-in': () => this.callbacks.onZoomChange(0.1),
@@ -337,6 +359,52 @@ export class PlayerView {
 
   setLandscapeHintVisible(visible: boolean): void {
     this.landscapeHintEl.classList.toggle('hidden', !visible);
+  }
+
+  setBackingTrackState(state: BackingTrackState): void {
+    const hasLinked = state.status !== 'none';
+    const isLoaded = state.status === 'loaded' || state.status === 'embedded';
+    const needsAction = state.status === 'needs-permission' || state.status === 'needs-reselect';
+
+    this.backingTrackBtn.classList.toggle('hidden', !hasLinked);
+    this.backingTrackBtn.classList.toggle('is-active', isLoaded && state.mediaEnabled);
+    this.backingTrackBtn.classList.toggle('is-attention', needsAction);
+
+    if (isLoaded) {
+      const name = state.isEmbedded ? 'embutido (.gp)' : state.fileName ?? 'áudio';
+      setElementTooltip(
+        this.backingTrackBtn,
+        state.mediaEnabled
+          ? `Desligar Backing Track (${name})`
+          : `Ligar Backing Track (${name})`
+      );
+    } else if (state.status === 'needs-permission') {
+      setElementTooltip(
+        this.backingTrackBtn,
+        `Clique para autorizar leitura do Backing Track (${state.fileName ?? 'áudio'})`
+      );
+    } else if (state.status === 'needs-reselect') {
+      setElementTooltip(
+        this.backingTrackBtn,
+        `Clique para selecionar novamente o Backing Track (${state.fileName ?? 'áudio'})`
+      );
+    } else if (state.status === 'loading') {
+      setElementTooltip(this.backingTrackBtn, 'Carregando Backing Track…');
+    }
+
+    if (needsAction) {
+      this.backingTrackBannerEl.classList.remove('hidden');
+      const name = state.fileName ?? 'arquivo de áudio';
+      if (state.status === 'needs-permission') {
+        this.backingTrackBannerTextEl.textContent = `🎵 Backing track "${name}" vinculado — clique para autorizar a leitura local.`;
+        this.backingTrackBannerBtnEl.textContent = 'Reconectar';
+      } else {
+        this.backingTrackBannerTextEl.textContent = `🎵 Backing track "${name}" vinculado — selecione o arquivo novamente para reproduzir.`;
+        this.backingTrackBannerBtnEl.textContent = 'Selecionar';
+      }
+    } else {
+      this.backingTrackBannerEl.classList.add('hidden');
+    }
   }
 
   setFretboardToggleState(visible: boolean, hasFrets: boolean): void {

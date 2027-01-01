@@ -92,8 +92,9 @@
   flex-shrink: 0;
 }
 
-/* Phone landscape hint banner */
-.landscape-hint-banner {
+/* Phone landscape hint & backing track reconnect banners */
+.landscape-hint-banner,
+.backing-track-banner {
   background: var(--accent-soft);
   border-bottom: 1px solid rgba(245, 158, 11, 0.45);
   color: var(--text-primary);
@@ -104,6 +105,19 @@
   gap: 10px;
   font-size: 0.86rem;
   flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.backing-track-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-icon.is-attention {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 
 /* Fretboard container */

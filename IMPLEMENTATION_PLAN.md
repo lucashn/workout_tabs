@@ -10,12 +10,12 @@ O aplicativo será estruturado como uma SPA leve em **Vanilla TypeScript + CSS m
 
 ```mermaid
 flowchart TD
-    UI["Camada de UI (src/ui/*)<br/>HomeView • PlayerView • OptionsDrawer • WorkoutPanel"]
-    State["Estado da Sessão (src/app/AppController.ts)<br/>Roteamento de Views • Preferências • WakeLock • Atalhos"]
-    Player["Motor de Tablatura & Áudio (src/player/)<br/>AlphaTabWrapper • Mixer • Tema • Zoom • Range A-B"]
-    Fretboard["Braço SVG (src/fretboard/)<br/>NoteMapper • FretboardRenderer • Auto-Scroll"]
-    Workouts["Motor de Workouts (src/workouts/)<br/>WorkoutEngine (FSM) • Count-in • Progresso"]
-    Storage["Persistência Offline (src/storage/)<br/>IndexedDB • SHA-256 • SoundFont • Backup JSON"]
+    UI["Camada de UI (src/ui/*)<br/>HomeView • PlayerView • OptionsDrawer • WorkoutPanel • AboutModal"]
+    State["Estado da Sessão (src/app/appController.ts)<br/>Roteamento de Views • Preferências • Backing Track • WakeLock • Atalhos"]
+    Player["Motor de Tablatura & Áudio (src/player/)<br/>AlphaTabController • Mixer • BackingTrack • WebAudioCountIn • Tema • Zoom"]
+    Fretboard["Braço SVG (src/fretboard/)<br/>NoteMapper • FretboardView • Auto-Scroll rAF"]
+    Workouts["Motor de Workouts (src/workouts/)<br/>WorkoutEngine (FSM) • Count-in (Nativo / Web Audio) • Progresso"]
+    Storage["Persistência Offline (src/storage/)<br/>IndexedDB v3 • SHA-256 • BackingTrackStore • SoundFont • Backup JSON"]
     Samples["Exemplos Embutidos (src/samples/)<br/>2 Exercícios em AlphaTex"]
 
     UI --> State
@@ -60,40 +60,48 @@ c:\dev\workout_tabs\
     │   ├── fretboard.css           # Estilização do SVG do braço e estados ativo/compasso
     │   └── drawer.css              # Drawer de opções, mixer e modal/painel de workout
     ├── types/
-    │   └── models.ts               # Interfaces de TabRecord, Workout, Preferences, Backup
+    │   └── models.ts               # Interfaces de TabRecord, BackingTrack, Workout, Preferences, Backup
     ├── storage/
-    │   ├── db.ts                   # Wrapper tipado do IndexedDB (stores: tabs, workouts, assets)
+    │   ├── db.ts                   # Wrapper tipado do IndexedDB v3 (tabs, tabBlobs, workouts, assets, backingTracks, libraryFolders)
     │   ├── hash.ts                 # SHA-256 (Web Crypto + fallback puro FIPS 180-4) e generateId()
-    │   ├── tabRepository.ts        # CRUD de tabs, deduplicação e política de retenção
+    │   ├── tabRepository.ts        # CRUD de tabs/blobs, deduplicação e política de retenção
     │   ├── workoutRepository.ts    # CRUD de workouts + atualização de progresso
+    │   ├── backingTrackStore.ts    # Referências de backing track (sem bytes), handles FS Access e pastas de biblioteca
     │   ├── soundfontStore.ts       # Salvar/carregar/remover SoundFont customizado (.sf2/.sf3)
-    │   ├── preferences.ts          # localStorage (zoom 150%, masterVolume 200%, tema, braço)
-    │   └── backup.ts               # Exportação e importação JSON (workouts + tabs base64)
+    │   ├── preferences.ts          # localStorage (zoom 150%/100% phone, masterVolume 200%, tema, braço)
+    │   └── backup.ts               # Exportação e importação JSON (workouts + tabs base64 + refs leves de backing track)
     ├── samples/
     │   └── builtInTabs.ts          # 2 exercícios livres em AlphaTex (< 2 KB)
     ├── player/
-    │   ├── alphaTabController.ts   # Wrapper completo do AlphaTabApi (render, tema, zoom, range)
+    │   ├── alphaTabController.ts   # Wrapper completo do AlphaTabApi (render, backing track, syncPoints, tema, zoom, range)
+    │   ├── countInPlayer.ts        # Count-in de 1 compasso via Web Audio API (Workouts com backing track)
+    │   ├── speedUtils.ts           # Passos de velocidade com arredondamento em múltiplos de 5% e clamp
     │   ├── themeColors.ts          # Paletas de RenderingResources (Dark / Light) para alphaTab
     │   └── mixerController.ts      # Volume, Mute, Solo por trilha, Metrônomo e Count-in
     ├── fretboard/
     │   ├── musicTheory.ts          # Mapeamento MIDI/corda/casa -> nome da nota (C, C#, D...)
     │   ├── barNoteExtractor.ts     # Extrai posições do compasso atual + notas ativas do beat
-    │   └── fretboardView.ts        # Renderizador SVG otimizado (diff de classes + auto-scroll)
+    │   └── fretboardView.ts        # Renderizador SVG otimizado (diff de classes + auto-scroll rAF)
     ├── workouts/
-    │   └── workoutEngine.ts        # Máquina de estados (degraus, repetições, count-in, parada)
+    │   └── workoutEngine.ts        # Máquina de estados (degraus, repetições, count-in nativo/Web Audio, parada)
     ├── utils/
+    │   ├── device.ts               # Detecção de smartphone e orientação paisagem
+    │   ├── fileIntake.ts           # Drag & Drop (arquivos/pastas via FS Access) e PWA launchQueue
+    │   ├── fileReader.ts           # Leitura binária com fallback para FileReader (Google Drive/Android)
     │   ├── wakeLock.ts             # Gerenciador Screen Wake Lock API
-    │   ├── keyboardShortcuts.ts    # Atalhos de teclado (Desktop, incl. Home -> Rewind)
+    │   ├── keyboardShortcuts.ts    # Atalhos de teclado (Desktop, incl. Home -> Rewind e Esc -> fechar modais)
     │   ├── tooltips.ts             # Tooltips flutuantes globais (desktop hover)
     │   └── formatters.ts           # Formatação de BPM, tempo, datas relativas (PT-BR)
     ├── ui/
-    │   ├── homeView.ts             # Tela inicial: abas Recentes / Workouts, busca, upload/D&D
-    │   ├── playerView.ts           # Barra superior, seletor de trilha, zoom, área tab + transporte
-    │   ├── optionsDrawer.ts        # Menu secundário (notação, layout, mixer, braço, tema, backup)
+    │   ├── overlayPanel.ts         # Controlador base de overlays/drawers/modais sem flicker + Esc
+    │   ├── homeView.ts             # Tela inicial: abas Recentes / Workouts, pastas vinculadas, busca, upload/D&D
+    │   ├── playerView.ts           # Barra superior (+ botão 🎵 / banner reconexão), zoom, velocidade custom, transporte
+    │   ├── optionsDrawer.ts        # Menu secundário (notação, layout, mixer + backing track, braço, tema)
     │   ├── loopWorkoutPanel.ts     # Seleção A-B (Definir A/B, -/+), formulário e barra de treino
+    │   ├── aboutModal.ts           # Diálogo Sobre (versão única __APP_VERSION__, licença GPLv3, créditos)
     │   └── toast.ts                # Feedbacks visuais discretos (ex: conclusão de workout, backup)
     └── app/
-        └── appController.ts        # Orquestração entre views, player, fretboard, workouts e storage
+        └── appController.ts        # Orquestração entre views, player, backing track, fretboard, workouts e storage
 ```
 
 ---
@@ -115,18 +123,20 @@ c:\dev\workout_tabs\
   - Função `readFileAsArrayBuffer()` com fallback para `FileReader` quando `file.arrayBuffer()` falhar em *ContentProviders* externos.
 - **SoundFont customizado:** Ao carregar a aplicação, verificar se há um `ArrayBuffer` salvo em `soundfontStore`. Se houver, carregá-lo via `api.loadSoundFont(uint8Array, false)`; caso contrário, usar `${import.meta.env.BASE_URL}soundfont/sonivox.sf2`.
 
-### 3.2 Modelo de Dados (IndexedDB — Banco `workout-tabs-db`, v1)
-1. **Store `tabs`** (`keyPath: 'id'` — hash SHA-256 hex do conteúdo binário):
+### 3.2 Modelo de Dados (IndexedDB — Banco `workout-tabs-db`, v3)
+1. **Store `tabs`** (`keyPath: 'id'` — hash SHA-256 hex do conteúdo binário, somente metadados leves):
    - `id: string`
    - `fileName: string`
    - `title: string`, `artist: string`, `album: string`
    - `tracks: Array<{ index: number; name: string; isPercussion: boolean; stringCount: number }>`
    - `barCount: number`
-   - `data: ArrayBuffer` (binário original da tablatura ou UTF-8 do AlphaTex)
    - `inRecents: boolean` (permite remover de "Recentes" sem apagar o arquivo se ainda houver workouts vinculados!)
    - `lastOpenedAt: number`, `createdAt: number`
    - `isBuiltIn?: boolean`
-2. **Store `workouts`** (`keyPath: 'id'`, índice `byTabId` em `tabId`):
+   - `backingTrack?: { fileName: string; offsetMs: number; updatedAt: number }` (metadados leves para badge na lista e backup; **nunca** guarda bytes do áudio)
+2. **Store `tabBlobs`** (`keyPath: 'id'` — separado de `tabs` na migração v1 → v2):
+   - `id: string`, `data: ArrayBuffer` (binário original da tablatura ou UTF-8 do AlphaTex, carregado apenas ao abrir a tablatura ou exportar backup)
+3. **Store `workouts`** (`keyPath: 'id'`, índice `byTabId` em `tabId`):
    - `id: string` (`generateId()`)
    - `tabId: string`
    - `name: string`
@@ -138,14 +148,18 @@ c:\dev\workout_tabs\
    - `muteSelectedTrack: boolean`
    - `lastPracticedAt: number | null`
    - `createdAt: number`, `updatedAt: number`
-3. **Store `assets`** (`keyPath: 'key'`):
+4. **Store `assets`** (`keyPath: 'key'`):
    - `{ key: 'customSoundFont', fileName: string, data: ArrayBuffer, updatedAt: number }`
+5. **Store `backingTracks`** (`keyPath: 'tabId'`, adicionado na v3):
+   - `{ tabId: string, fileName: string, offsetMs: number, handle?: FileSystemFileHandle, updatedAt: number }` — guarda somente referência/handle e offset, **zero bytes de áudio**.
+6. **Store `libraryFolders`** (`keyPath: 'id'`, adicionado na v3):
+   - `{ id: string, name: string, handle: FileSystemDirectoryHandle, addedAt: number }` — pastas vinculadas no Desktop Chromium para auto-detecção recursiva de `<mesmo_nome>.mp3`.
 
-- **`localStorage` (`workout-tabs:prefs:v1`):** `theme` (`'dark'`), `zoom` (padrão **`1.5`**, faixa `0.5–2.0`), `masterVolume` (padrão **`2.0`**, faixa `0–3.0`), `fretboardVisible`, `fretboardLabelMode`, `fretboardLeftHanded`.
+- **`localStorage` (`workout-tabs:prefs:v1`):** `theme` (`'dark'`), `zoom` (padrão **`1.5`** em desktop/tablet, **`1.0`** em celular; faixa `0.5–2.0`), `masterVolume` (padrão **`2.0`**, faixa `0–3.0`), `fretboardVisible` (`false` por padrão em celular), `fretboardLabelMode`, `fretboardLeftHanded`.
 - **Fallback para HTTP na rede local (`src/storage/hash.ts`):** quando `crypto.subtle` não está disponível (contexto não-seguro) ou lança exceção, `sha256Hex()` usa implementação pura em TypeScript (FIPS 180-4); `generateId()` faz fallback para `crypto.getRandomValues` / UUID v4 quando `crypto.randomUUID` não existe.
 - **Política de retenção:**
-   - Ao remover uma tablatura de **Recentes**: consultar workouts com `tabId`. Se houver workouts, apenas marca `inRecents = false` (o binário permanece disponível offline para os workouts); se não houver workouts, exclui o registro completamente.
-   - Ao excluir um **Workout**: se não restarem workouts para aquele `tabId` e `inRecents === false`, remove o binário órfão.
+   - Ao remover uma tablatura de **Recentes**: consultar workouts com `tabId`. Se houver workouts, apenas marca `inRecents = false` (o binário em `tabBlobs` e o vínculo em `backingTracks` permanecem disponíveis para os workouts); se não houver workouts, exclui `tabs`, `tabBlobs` e `backingTracks`.
+   - Ao excluir um **Workout**: se não restarem workouts para aquele `tabId` e `inRecents === false`, remove `tabs`, `tabBlobs` e `backingTracks` órfãos.
 
 ### 3.3 Motor do Braço da Guitarra / Baixo (`src/fretboard/`)
 - **Compatibilidade com o modelo do alphaTab:**
@@ -184,7 +198,21 @@ stateDiagram-v2
   - No `playerFinished` da última repetição:
     - Atualiza `lastPracticedAt = Date.now()`.
     - Se `currentSpeed >= targetSpeed`: muda estado para `Completed`, mantém reprodução parada e dispara notificação visual ("Workout concluído!").
-    - Caso contrário: calcula `nextSpeed = Math.min(targetSpeed, currentSpeed + stepPercent)`, define `api.playbackSpeed = nextSpeed / 100`, ativa `api.countInVolume = 1` (garantindo o **count-in de 1 compasso no novo BPM**), reposiciona `api.tickPosition = startTick`, ajusta `api.isLooping = (repeatsPerStep > 1)` e chama `api.play()`.
+    - Caso contrário: calcula `nextSpeed = Math.min(targetSpeed, currentSpeed + stepPercent)`, define `api.playbackSpeed = nextSpeed / 100`, reposiciona `api.tickPosition = startTick`, ajusta `api.isLooping = (repeatsPerStep > 1)` e executa **count-in de 1 compasso no novo andamento**:
+      - Sem backing track ativo: usa o count-in nativo do alphaTab (`api.countInVolume = 1`) e chama `api.play()`.
+      - Com backing track ativo (`isBackingTrackActive()`): dispara `WebAudioCountInPlayer` (1 compasso de cliques Web Audio no BPM efetivo e fórmula do compasso inicial) e chama `api.play()` imediatamente ao término (cancelável via `pause`/`stop`/`exit`).
+
+### 3.6 Backing Track Sincronizado (`src/storage/backingTrackStore.ts`, `src/player/alphaTabController.ts`)
+- **Carregamento sob demanda:** o conteúdo do arquivo de áudio **nunca** é salvo no IndexedDB; a leitura do `File` / `FileSystemFileHandle` só acontece quando a tablatura é aberta no player.
+- **Auto-detecção de `<mesmo_nome>.mp3`:**
+  - Seleção múltipla ou Drag & Drop (de arquivos ou de pasta) pareia automaticamente cada tablatura com um `.mp3` de mesmo nome base (case-insensitive).
+  - No Desktop Chromium, pastas vinculadas (`libraryFolders`) são varridas recursivamente para localizar `<mesmo_nome>.mp3` (ou o `fileName` vinculado em backup/importação).
+- **Anexo manual:** disponível no Mixer para a tablatura aberta, aceitando `.mp3`, `.wav`, `.ogg`, `.m4a`, `.flac` (sem `*/*`).
+- **Integração com `@coderline/alphatab`:**
+  - Player configurado com `PlayerMode.EnabledBackingTrackWithSynthesizer`: mixa backing track + sintetizador por padrão quando há áudio externo ou embutido em `.gp`, com controles independentes (`isMediaEnabled`, `mediaVolume`, `isSynthesizerEnabled`, `synthesizerVolume`).
+  - Sincronização respeita `syncPoints` nativos de arquivos `.gp`; quando ausentes, aplica `offsetMs` via `AutomationType.SyncPoint` (`SyncPointData`) em `masterBars[0]` + `api.updateSyncPoints()`, salvo no vínculo da tablatura.
+  - Transposição de áudio (semitons) atua apenas no pitch do sintetizador (`changeTrackTranspositionPitch`) e é automaticamente zerada/desabilitada enquanto o backing track estiver ativo (`mediaEnabled`).
+  - Ao reabrir uma tablatura cujo áudio precise de permissão (Desktop) ou nova seleção (mobile/outros navegadores), a tablatura abre normalmente com sintetizador e exibe um banner discreto e o botão `🎵` para reconexão em 1 clique.
   - **Ações rápidas durante o treino:**
     - *Repetir degrau:* zera `currentRepeat = 1` no `currentSpeed` atual.
     - *Voltar degrau:* reduz `stepPercent` (mínimo `startSpeed`), zera repetição e aplica count-in.
@@ -249,15 +277,15 @@ Todas as fases 1–7 e os ajustes pós-uso (layout dos steppers A–B, recarga l
 ## 5. Plano de Verificação
 
 ### Testes Automatizados (Vitest)
-1. **`src/fretboard/musicTheory.test.ts` e `barNoteExtractor.test.ts`:**
+1. **`src/fretboard/musicTheory.test.ts`:**
    - Validar mapeamento de corda + casa → nome da nota em afinação padrão (6 cordas), Drop D, guitarra 7 cordas, baixo 4/5 cordas e com capo/transposição.
    - Validar deduplicação de posições no compasso e extração das notas ativas do beat.
 2. **`src/workouts/workoutEngine.test.ts`:**
-   - Simular um player mockado para verificar: progressão de degraus (`50% → 55% → ... → 100%`), contagem exata de repetições (`1/3, 2/3, 3/3`), disparo obrigatório de count-in a cada mudança de velocidade, parada automática após concluir a última repetição em `targetSpeed`, e ações de *Repetir / Voltar / Avançar / Reiniciar degrau*.
-3. **`src/storage/storage.test.ts` (com `fake-indexeddb`):**
-   - Validar determinismo do SHA-256 e equivalência exata do fallback puro (`sha256HexFallback`) + formato UUID v4 (`generateId`), deduplicação, política de retenção, limpeza de órfãos e round-trip completo de exportação/importação de backup JSON.
-4. **`src/samples/builtInTabs.test.ts`:**
-   - Validar que ambos os exemplos em AlphaTex (`< 2 KB` no total) são parseados sem erros pelo `AlphaTexImporter` real do `@coderline/alphatab`.
+   - Simular um player mockado para verificar: progressão de degraus (`50% → 55% → ... → 100%`), contagem exata de repetições (`1/3, 2/3, 3/3` mesmo quando o alphaTab dispara `playerFinished` a cada passagem do loop), disparo obrigatório de count-in nativo ou externo (Web Audio com backing track) a cada mudança de velocidade, restauração de estado em `exit()`, parada automática após concluir a última repetição em `targetSpeed`, e ações de *Repetir / Voltar / Avançar / Reiniciar degrau*.
+3. **`src/storage/storage.test.ts` e `src/storage/backingTrackStore.test.ts` (com `fake-indexeddb`):**
+   - Validar determinismo do SHA-256 e equivalência exata do fallback puro (`sha256HexFallback`) + formato UUID v4 (`generateId`), migração v1 → v2 → v3 (`tabs` + `tabBlobs` + `backingTracks` + `libraryFolders`), deduplicação, política de retenção, limpeza de órfãos, pareamento automático `<nome>.mp3`, persistência apenas de referências leves (zero bytes de áudio no IndexedDB) e round-trip de backup JSON com metadados leves de backing track.
+4. **`src/player/speedUtils.test.ts`, `src/storage/preferences.test.ts`, `src/utils/wakeLock.test.ts` e `src/samples/builtInTabs.test.ts`:**
+   - Validar passos de velocidade com arredondamento em múltiplos de 5%, padrões de preferências em desktop/celular, ciclo de vida do Wake Lock e parsing dos exemplos em AlphaTex (`< 2 KB` no total) pelo `AlphaTexImporter` real do `@coderline/alphatab`.
 
 ### Verificação Manual e de Integração (Navegador / DevTools)
 1. **Build & PWA Offline:** Executar `npm run build` + `npm run preview`, abrir no navegador, verificar no DevTools que o Service Worker instalou e pré-cacheou app shell + fontes Bravura + `sonivox.sf2`, ativar modo **Offline** no DevTools e recarregar a página confirmando abertura e reprodução de áudio de uma tablatura de exemplo.

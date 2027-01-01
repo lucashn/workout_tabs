@@ -108,7 +108,9 @@ export async function touchTab(id: string): Promise<void> {
 
 export async function updateTabMetadata(
   id: string,
-  meta: Partial<Pick<TabMetadata, 'title' | 'artist' | 'album' | 'tracks' | 'barCount'>>
+  meta: Partial<
+    Pick<TabMetadata, 'title' | 'artist' | 'album' | 'tracks' | 'barCount' | 'backingTrack'>
+  >
 ): Promise<void> {
   await patchTabMetadata(id, meta);
 }
@@ -126,9 +128,10 @@ export async function removeFromRecents(id: string): Promise<{ deletedBinary: bo
     return { deletedBinary: false };
   }
 
-  await runTx(['tabs', 'tabBlobs'], 'readwrite', (tx) => {
+  await runTx(['tabs', 'tabBlobs', 'backingTracks'], 'readwrite', (tx) => {
     tx.objectStore('tabs').delete(id);
     tx.objectStore('tabBlobs').delete(id);
+    tx.objectStore('backingTracks').delete(id);
   });
   return { deletedBinary: true };
 }

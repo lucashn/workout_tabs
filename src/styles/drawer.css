@@ -409,6 +409,33 @@
   font-size: 0.88rem;
 }
 
+.bt-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.bt-offset-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bt-offset-buttons {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+}
+
+.bt-offset-buttons .btn {
+  padding: 0 4px;
+  min-height: 32px;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+}
+
 .about-modal {
   max-width: 480px;
 }

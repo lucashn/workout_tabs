@@ -223,7 +223,8 @@
   color: var(--text-muted);
 }
 
-.samples-section {
+.samples-section,
+.library-folders-section {
   margin-top: 12px;
   padding-top: 18px;
   border-top: 1px solid var(--border);
@@ -232,7 +233,72 @@
   gap: 12px;
 }
 
-.samples-section h2 {
+.library-folders-card {
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.library-folders-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.library-folders-hint {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--text-secondary);
+}
+
+.library-folders-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.library-folders-empty {
+  font-size: 0.84rem;
+  color: var(--text-muted);
+}
+
+.folder-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 4px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 0.84rem;
+  color: var(--text-primary);
+}
+
+.folder-chip-remove {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.folder-chip-remove:hover {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.samples-section h2,
+.library-folders-section h2 {
   margin: 0;
   font-size: 0.96rem;
   font-weight: 600;

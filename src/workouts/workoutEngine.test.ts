@@ -372,4 +372,41 @@ describe('WorkoutEngine', () => {
     expect(adapter.setTrackMute).toHaveBeenLastCalledWith(0, false);
     expect(adapter.setLooping).toHaveBeenLastCalledWith(false);
   });
+
+  it('uses external count-in before calling play() when backing track is active and cancels on pause()', () => {
+    let finishCountIn: (() => void) | null = null;
+    const cancelSpy = vi.fn();
+    const adapter: WorkoutPlayerAdapter = {
+      ...createMockAdapter(),
+      isBackingTrackActive: vi.fn(() => true),
+      startExternalCountIn: vi.fn((_ratio, onComplete) => {
+        finishCountIn = onComplete;
+        return cancelSpy;
+      }),
+    };
+
+    const engine = new WorkoutEngine(adapter);
+    engine.start(makeWorkout({ startSpeed: 80, targetSpeed: 90, stepPercent: 10, repeatsPerStep: 1 }));
+
+    // External count-in started; native countIn disabled; play() waits for count-in completion
+    expect(adapter.setCountIn).toHaveBeenLastCalledWith(false);
+    expect(adapter.startExternalCountIn).toHaveBeenCalledWith(0.8, expect.any(Function));
+    expect(adapter.play).not.toHaveBeenCalled();
+    expect(engine.getState().isCountingIn).toBe(true);
+
+    // Complete count-in -> now play() is invoked
+    finishCountIn!();
+    expect(engine.getState().isCountingIn).toBe(false);
+    expect(adapter.play).toHaveBeenCalledTimes(1);
+
+    // Transition to 90% triggers another external count-in; pausing mid-count-in cancels it
+    vi.mocked(adapter.play).mockClear();
+    engine.onPlayerFinished();
+    expect(adapter.startExternalCountIn).toHaveBeenLastCalledWith(0.9, expect.any(Function));
+    expect(adapter.play).not.toHaveBeenCalled();
+
+    engine.pause();
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+    expect(engine.getState().status).toBe('paused');
+  });
 });

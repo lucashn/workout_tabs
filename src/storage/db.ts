@@ -1,7 +1,7 @@
 export const DB_NAME = 'workout-tabs-db';
-export const DB_VERSION = 2;
+export const DB_VERSION = 3;
 
-export type StoreName = 'tabs' | 'tabBlobs' | 'workouts' | 'assets';
+export type StoreName = 'tabs' | 'tabBlobs' | 'workouts' | 'assets' | 'backingTracks' | 'libraryFolders';
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -30,6 +30,14 @@ function openDatabase(): Promise<IDBDatabase> {
 
       if (!db.objectStoreNames.contains('assets')) {
         db.createObjectStore('assets', { keyPath: 'key' });
+      }
+
+      if (!db.objectStoreNames.contains('backingTracks')) {
+        db.createObjectStore('backingTracks', { keyPath: 'tabId' });
+      }
+
+      if (!db.objectStoreNames.contains('libraryFolders')) {
+        db.createObjectStore('libraryFolders', { keyPath: 'id' });
       }
 
       // Migrate v1 -> v2: move binary `data` out of `tabs` into `tabBlobs`

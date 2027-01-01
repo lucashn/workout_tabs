@@ -1,5 +1,7 @@
 import type * as alphaTab from '@coderline/alphatab';
 import type {
+  BackingTrackHandleRecord,
+  BackingTrackState,
   DevicePreferences,
   PlaybackBarRange,
   TabRecord,
@@ -7,7 +9,7 @@ import type {
   WorkoutRecord,
 } from '../types/models';
 import { BUILT_IN_TABS, encodeAlphaTex, type BuiltInTabDefinition } from '../samples/builtInTabs';
-import { generateId } from '../storage/hash';
+import { generateId, sha256Hex } from '../storage/hash';
 import {
   getTabById,
   listAllTabMetadata,
@@ -30,6 +32,31 @@ import {
   saveCustomSoundFont,
 } from '../storage/soundfontStore';
 import {
+  AUDIO_EXTENSIONS,
+  TAB_EXTENSIONS,
+  deleteBackingTrackRef,
+  deleteLibraryFolder,
+  findAudioInLibraryFolders,
+  getBackingTrackRef,
+  getFileBaseName,
+  isAudioFileName,
+  isBackupFileName,
+  isSoundFontFileName,
+  isTabFileName,
+  listLibraryFolders,
+  pairTabsWithMp3,
+  pickAudioWithFsPicker,
+  pickLibraryFolderWithPicker,
+  pickTabsWithFsPicker,
+  queryHandlePermission,
+  requestHandlePermission,
+  saveBackingTrackRef,
+  supportsDirectoryPicker,
+  supportsFileSystemAccess,
+  updateBackingTrackOffset,
+  type PickedFileEntry,
+} from '../storage/backingTrackStore';
+import {
   clampZoom,
   getDefaultPreferences,
   loadPreferences,
@@ -47,6 +74,7 @@ import { exportBackup, importBackup } from '../storage/backup';
 import { bindGlobalDragAndDrop, setupFileHandlingLaunchQueue } from '../utils/fileIntake';
 import { readFileAsArrayBuffer, readFileAsText } from '../utils/fileReader';
 import type { AlphaTabController } from '../player/alphaTabController';
+import { WebAudioCountInPlayer } from '../player/countInPlayer';
 import { clampSpeedPercent, stepSpeedPercent } from '../player/speedUtils';
 import {
   extractBarPositions,
@@ -83,6 +111,18 @@ function isLoadCancelledError(err: unknown): boolean {
   return err instanceof Error && err.name === 'LoadCancelledError';
 }
 
+const EMPTY_BACKING_TRACK_STATE: BackingTrackState = {
+  status: 'none',
+  fileName: null,
+  isEmbedded: false,
+  mediaEnabled: true,
+  mediaVolume: 1,
+  synthesizerEnabled: true,
+  synthesizerVolume: 1,
+  offsetMs: 0,
+  hasNativeSyncPoints: false,
+};
+
 export class AppController {
   private readonly rootEl: HTMLElement;
   private readonly homeView: HomeView;
@@ -92,8 +132,10 @@ export class AppController {
   private readonly aboutModal: AboutModal;
   private readonly workoutEngine: WorkoutEngine;
   private readonly wakeLock: WakeLockManager;
+  private readonly countInPlayer: WebAudioCountInPlayer;
 
   private readonly tabFileInput: HTMLInputElement;
+  private readonly audioFileInput: HTMLInputElement;
   private readonly sfFileInput: HTMLInputElement;
   private readonly backupFileInput: HTMLInputElement;
   private readonly dropOverlayEl: HTMLDivElement;
@@ -101,6 +143,9 @@ export class AppController {
   private player: AlphaTabController | null = null;
   private playerPromise: Promise<AlphaTabController> | null = null;
   private pendingCustomSoundFont: ArrayBuffer | null = null;
+  private readonly sessionAudioFiles = new Map<string, File>();
+  private activeBackingTrackRef: BackingTrackHandleRecord | null = null;
+  private backingTrackState: BackingTrackState = { ...EMPTY_BACKING_TRACK_STATE };
 
   private preferences: DevicePreferences;
   private customSoundFontName: string | null = null;
@@ -127,33 +172,41 @@ export class AppController {
     this.preferences = loadPreferences();
     this.applyThemeAttribute(this.preferences.theme);
     this.wakeLock = new WakeLockManager();
+    this.countInPlayer = new WebAudioCountInPlayer();
 
     // Hidden file pickers
     // Include application/octet-stream for Google Drive / Files without using "*/*"
     // (which makes Android prompt for camera/microphone permissions).
     this.tabFileInput = this.createHiddenFileInput(
-      '.gp,.gp3,.gp4,.gp5,.gpx,.gtp,.xml,.musicxml,.mxl,.cap,.tex,application/octet-stream',
-      (file) => void this.openExternalFile(file)
+      '.gp,.gp3,.gp4,.gp5,.gpx,.gtp,.xml,.musicxml,.mxl,.cap,.tex,.mp3,audio/mpeg,application/octet-stream',
+      (files) => void this.openPickedEntries(files.map((file) => ({ file }))),
+      true
     );
-    this.sfFileInput = this.createHiddenFileInput('.sf2,.sf3', (file) =>
-      void this.handleImportSoundFont(file)
+    this.audioFileInput = this.createHiddenFileInput(
+      '.mp3,.wav,.ogg,.m4a,.flac,audio/mpeg,audio/wav,audio/ogg,audio/mp4,audio/flac',
+      (files) => {
+        if (files[0]) void this.attachAudioToActiveTab({ file: files[0] });
+      }
     );
-    this.backupFileInput = this.createHiddenFileInput('.json,application/json', (file) =>
-      void this.handleImportBackupFile(file)
-    );
+    this.sfFileInput = this.createHiddenFileInput('.sf2,.sf3', (files) => {
+      if (files[0]) void this.handleImportSoundFont(files[0]);
+    });
+    this.backupFileInput = this.createHiddenFileInput('.json,application/json', (files) => {
+      if (files[0]) void this.handleImportBackupFile(files[0]);
+    });
 
     this.dropOverlayEl = document.createElement('div');
     this.dropOverlayEl.className = 'drop-overlay hidden';
     this.dropOverlayEl.innerHTML = `
       <div class="drop-overlay-card">
         <h2>Solte a tablatura para abrir</h2>
-        <p>Formatos suportados: Guitar Pro, MusicXML e AlphaTex</p>
+        <p>Guitar Pro, MusicXML, AlphaTex — inclua o .mp3 com mesmo nome ou solte uma pasta</p>
       </div>
     `;
 
     // Views
     this.homeView = new HomeView({
-      onOpenFileRequest: () => this.tabFileInput.click(),
+      onOpenFileRequest: () => void this.handleOpenTabFileRequest(),
       onOpenTab: (id) => void this.openTabById(id),
       onRemoveRecent: (id) => void this.handleRemoveRecent(id),
       onOpenBuiltIn: (sample) => void this.openBuiltInTab(sample),
@@ -163,6 +216,8 @@ export class AppController {
       onOpenAbout: () => this.aboutModal.open(),
       onExportBackup: () => void this.handleExportBackup(),
       onImportBackup: () => this.backupFileInput.click(),
+      onAddLibraryFolder: () => void this.handleAddLibraryFolder(),
+      onRemoveLibraryFolder: (id) => void this.handleRemoveLibraryFolder(id),
     });
 
     this.playerView = new PlayerView({
@@ -171,6 +226,8 @@ export class AppController {
       onZoomChange: (delta) => this.setZoom(this.preferences.zoom + delta),
       onZoomReset: () => this.setZoom(getDefaultPreferences().zoom),
       onToggleFretboard: () => this.setFretboardVisible(!this.preferences.fretboardVisible),
+      onBackingTrackQuickAction: () => void this.handleBackingTrackQuickAction(),
+      onReconnectBackingTrack: () => void this.handleReconnectBackingTrack(),
       onOpenOptions: () => this.optionsDrawer.open(this.buildOptionsState()),
       onPlayPause: () => this.handlePlayPause(),
       onRewind: () => this.handleRewind(),
@@ -226,6 +283,15 @@ export class AppController {
       play: () => this.player?.play(),
       pause: () => this.player?.pause(),
       stop: () => this.player?.stop(),
+      isBackingTrackActive: () => this.player?.isBackingTrackDrivingPlayback() ?? false,
+      startExternalCountIn: (speedRatio, onComplete) => {
+        const startBar = this.workoutEngine.getState().workout?.startBar ?? 1;
+        const { bpm, beatsPerBar } = this.player?.getBarTimingInfo(startBar) ?? {
+          bpm: 120,
+          beatsPerBar: 4,
+        };
+        return this.countInPlayer.start(bpm * speedRatio, beatsPerBar, onComplete);
+      },
     };
 
     this.workoutEngine = new WorkoutEngine(adapter, {
@@ -287,6 +353,14 @@ export class AppController {
         this.updateOption(() => this.player?.setCountIn(enabled)),
       onImportSoundFont: () => this.sfFileInput.click(),
       onResetSoundFont: () => void this.handleResetSoundFont(),
+      onSelectBackingTrack: () => void this.handleSelectBackingTrack(),
+      onReconnectBackingTrack: () => void this.handleReconnectBackingTrack(),
+      onRemoveBackingTrack: () => void this.handleRemoveBackingTrack(),
+      onMediaEnabledChange: (enabled) => this.handleMediaEnabledChange(enabled),
+      onMediaVolumeChange: (volume) => this.handleMediaVolumeChange(volume),
+      onSynthesizerEnabledChange: (enabled) => this.handleSynthesizerEnabledChange(enabled),
+      onSynthesizerVolumeChange: (volume) => this.handleSynthesizerVolumeChange(volume),
+      onBackingTrackOffsetChange: (offsetMs) => void this.handleBackingTrackOffsetChange(offsetMs),
       onFretboardVisibleChange: (visible) =>
         this.updateOption(() => this.setFretboardVisible(visible)),
       onFretboardLabelModeChange: (mode) =>
@@ -338,6 +412,7 @@ export class AppController {
     this.rootEl.appendChild(this.loopWorkoutPanel.element);
     this.rootEl.appendChild(this.aboutModal.element);
     this.rootEl.appendChild(this.tabFileInput);
+    this.rootEl.appendChild(this.audioFileInput);
     this.rootEl.appendChild(this.sfFileInput);
     this.rootEl.appendChild(this.backupFileInput);
     this.rootEl.appendChild(this.dropOverlayEl);
@@ -345,8 +420,8 @@ export class AppController {
     this.playerView.setZoom(this.preferences.zoom);
     this.playerView.setDefaultZoomTooltip(getDefaultPreferences().zoom);
     this.syncFretboardOptions();
-    this.detachDragDrop = bindGlobalDragAndDrop(this.dropOverlayEl, (file) =>
-      void this.openExternalFile(file)
+    this.detachDragDrop = bindGlobalDragAndDrop(this.dropOverlayEl, (entries) =>
+      void this.openPickedEntries(entries)
     );
     window.addEventListener('resize', this.handleOrientationChange);
     window.addEventListener('orientationchange', this.handleOrientationChange);
@@ -379,7 +454,7 @@ export class AppController {
     }
 
     await this.refreshHomeData(true);
-    setupFileHandlingLaunchQueue((file) => void this.openExternalFile(file));
+    setupFileHandlingLaunchQueue((entries) => void this.openPickedEntries(entries));
   }
 
   destroy(): void {
@@ -391,6 +466,7 @@ export class AppController {
       unlockOrientation();
       this.orientationLocked = false;
     }
+    this.countInPlayer.destroy();
     this.homeView.destroy();
     this.playerView.destroy();
     this.optionsDrawer.destroy();
@@ -415,15 +491,20 @@ export class AppController {
     }
   }
 
-  private createHiddenFileInput(accept: string, onFile: (file: File) => void): HTMLInputElement {
+  private createHiddenFileInput(
+    accept: string,
+    onFiles: (files: File[]) => void,
+    multiple = false
+  ): HTMLInputElement {
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = accept;
+    input.multiple = multiple;
     input.className = 'hidden';
     input.addEventListener('change', () => {
-      const file = input.files?.[0];
+      const files = Array.from(input.files ?? []);
       input.value = '';
-      if (file) onFile(file);
+      if (files.length > 0) onFiles(files);
     });
     return input;
   }
@@ -515,9 +596,11 @@ export class AppController {
 
   private async refreshHomeData(force = false): Promise<void> {
     if (!force && this.activeView !== 'home') return;
-    const [allMeta, workouts] = await Promise.all([
+    const supportsFolders = supportsDirectoryPicker();
+    const [allMeta, workouts, libraryFolders] = await Promise.all([
       listAllTabMetadata(),
       listWorkouts(),
+      supportsFolders ? listLibraryFolders() : Promise.resolve([]),
     ]);
     const recents = allMeta
       .filter((t) => t.inRecents)
@@ -528,6 +611,8 @@ export class AppController {
       allTabs,
       workouts,
       samples: BUILT_IN_TABS,
+      libraryFolders,
+      supportsFolders,
       theme: this.preferences.theme,
     });
   }
@@ -577,22 +662,201 @@ export class AppController {
     }
   }
 
-  async openExternalFile(file: File): Promise<void> {
-    await this.runSafe(`Não foi possível abrir "${file.name}"`, async () => {
-      const data = await readFileAsArrayBuffer(file);
-      const format = isAlphaTexFile(file.name) ? 'alphatex' : 'binary';
-      const saved = await saveTab({
-        fileName: file.name,
-        format,
-        data,
-        title: file.name.replace(/\.[^.]+$/, ''),
-        artist: '',
-        album: '',
-        tracks: [],
-        barCount: 0,
-      });
-      await this.loadTabRecord(saved);
+  private async handleOpenTabFileRequest(): Promise<void> {
+    if (supportsFileSystemAccess()) {
+      const picked = await pickTabsWithFsPicker();
+      if (picked !== null) {
+        if (picked.length > 0) await this.openPickedEntries(picked);
+        return;
+      }
+    }
+    this.tabFileInput.click();
+  }
+
+  private async persistTabWithOptionalAudio(
+    tab: PickedFileEntry,
+    audio: PickedFileEntry | undefined,
+    format: 'alphatex' | 'binary',
+    data: ArrayBuffer,
+    score: alphaTab.model.Score
+  ): Promise<{ saved: TabRecord; pairedAudio: boolean }> {
+    const tracks = summarizeTracks(score);
+    const barCount = score.masterBars.length;
+    let saved = await saveTab({
+      fileName: tab.file.name,
+      format,
+      data,
+      title: score.title || tab.file.name.replace(/\.[^.]+$/, ''),
+      artist: score.artist || '',
+      album: score.album || '',
+      tracks,
+      barCount,
     });
+
+    let pairedAudio = false;
+    if (audio) {
+      this.sessionAudioFiles.set(saved.id, audio.file);
+      const existingRef = await getBackingTrackRef(saved.id);
+      const offsetMs =
+        existingRef && existingRef.fileName === audio.file.name ? existingRef.offsetMs : 0;
+      await saveBackingTrackRef({
+        tabId: saved.id,
+        fileName: audio.file.name,
+        handle: audio.handle,
+        offsetMs,
+        updatedAt: Date.now(),
+      });
+      await updateTabMetadata(saved.id, {
+        backingTrack: { fileName: audio.file.name, offsetMs },
+      });
+      saved = { ...saved, backingTrack: { fileName: audio.file.name, offsetMs } };
+      pairedAudio = true;
+    } else if (!saved.backingTrack) {
+      const autoFound = await findAudioInLibraryFolders(
+        [`${getFileBaseName(tab.file.name)}.mp3`],
+        false
+      );
+      if (autoFound) {
+        await saveBackingTrackRef({
+          tabId: saved.id,
+          fileName: autoFound.fileName,
+          handle: autoFound.handle,
+          offsetMs: 0,
+          updatedAt: Date.now(),
+        });
+        await updateTabMetadata(saved.id, {
+          backingTrack: { fileName: autoFound.fileName, offsetMs: 0 },
+        });
+        saved = { ...saved, backingTrack: { fileName: autoFound.fileName, offsetMs: 0 } };
+        pairedAudio = true;
+      }
+    }
+
+    return { saved, pairedAudio };
+  }
+
+  private async openPickedEntries(entries: PickedFileEntry[]): Promise<void> {
+    if (entries.length === 0) return;
+
+    const paired = pairTabsWithMp3(entries);
+    if (paired.length === 0) {
+      const audioOnly = entries.find((e) => isAudioFileName(e.file.name));
+      if (audioOnly && this.activeView === 'player' && this.activeTab) {
+        await this.attachAudioToActiveTab(audioOnly);
+        return;
+      }
+      if (audioOnly) {
+        showToast('Abra uma tablatura primeiro (ou selecione a tablatura + .mp3 juntos).', 'accent', 4500);
+        return;
+      }
+      const extList = TAB_EXTENSIONS.join(', ');
+      const message =
+        entries.length === 1
+          ? `Extensão não suportada: "${entries[0].file.name}". Formatos aceitos: ${extList}.`
+          : `Nenhum arquivo com extensão suportada encontrado. Formatos aceitos: ${extList}.`;
+      showToast(message, 'error', 5500);
+      return;
+    }
+
+    let player: AlphaTabController;
+    try {
+      player = await this.ensurePlayer();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      showToast(`Não foi possível inicializar o reprodutor: ${message}`, 'error', 5000);
+      return;
+    }
+
+    interface ValidatedTabItem {
+      tab: PickedFileEntry;
+      audio?: PickedFileEntry;
+      format: 'alphatex' | 'binary';
+      data: ArrayBuffer;
+      score: alphaTab.model.Score;
+      candidate: TabRecord;
+    }
+
+    let primaryItem: ValidatedTabItem | null = null;
+    let savedExtraCount = 0;
+    let pairedAudioCount = 0;
+
+    for (const { tab, audio } of paired) {
+      await this.runSafe(`Não foi possível abrir "${tab.file.name}"`, async () => {
+        const data = await readFileAsArrayBuffer(tab.file);
+        const format = isAlphaTexFile(tab.file.name) ? 'alphatex' : 'binary';
+        // Validate by parsing with alphaTab BEFORE saving anything to IndexedDB
+        const score = player.parseTabScore(format, data);
+
+        if (!primaryItem) {
+          const id = await sha256Hex(data);
+          const now = Date.now();
+          const candidate: TabRecord = {
+            id,
+            fileName: tab.file.name,
+            format,
+            data,
+            title: score.title || tab.file.name.replace(/\.[^.]+$/, ''),
+            artist: score.artist || '',
+            album: score.album || '',
+            tracks: summarizeTracks(score),
+            barCount: score.masterBars.length,
+            inRecents: true,
+            lastOpenedAt: now,
+            createdAt: now,
+          };
+          primaryItem = { tab, audio, format, data, score, candidate };
+        } else {
+          const { pairedAudio } = await this.persistTabWithOptionalAudio(
+            tab,
+            audio,
+            format,
+            data,
+            score
+          );
+          savedExtraCount += 1;
+          if (pairedAudio) pairedAudioCount += 1;
+        }
+      });
+    }
+
+    if (primaryItem) {
+      const item: ValidatedTabItem = primaryItem;
+      const loaded = await this.loadTabRecord(item.candidate, {
+        preParsedScore: item.score,
+        wasPersisted: false,
+        onBeforeResolveBackingTrack: async () => {
+          const { saved, pairedAudio } = await this.persistTabWithOptionalAudio(
+            item.tab,
+            item.audio,
+            item.format,
+            item.data,
+            item.score
+          );
+          if (pairedAudio) pairedAudioCount += 1;
+          return saved;
+        },
+      });
+
+      const totalSaved = (loaded ? 1 : 0) + savedExtraCount;
+      if (pairedAudioCount > 0 && totalSaved > 1) {
+        showToast(
+          `${totalSaved} tablatura(s) adicionadas com ${pairedAudioCount} backing track(s) detectado(s).`,
+          'success'
+        );
+      }
+    }
+  }
+
+  async openExternalFile(file: File): Promise<void> {
+    if (!isTabFileName(file.name)) {
+      showToast(
+        `Extensão não suportada: "${file.name}". Formatos aceitos: ${TAB_EXTENSIONS.join(', ')}.`,
+        'error',
+        5500
+      );
+      return;
+    }
+    await this.openPickedEntries([{ file }]);
   }
 
   private async openBuiltInTab(sample: BuiltInTabDefinition): Promise<void> {
@@ -609,7 +873,7 @@ export class AppController {
         barCount: sample.barCount,
         isBuiltIn: true,
       });
-      await this.loadTabRecord(saved);
+      await this.loadTabRecord(saved, { wasPersisted: true });
     });
   }
 
@@ -621,8 +885,10 @@ export class AppController {
         await this.refreshHomeData(true);
         return;
       }
-      await touchTab(tabId);
-      await this.loadTabRecord(record);
+      const loaded = await this.loadTabRecord(record, { wasPersisted: true });
+      if (loaded) {
+        await touchTab(tabId);
+      }
     });
   }
 
@@ -633,7 +899,7 @@ export class AppController {
         showToast('A tablatura vinculada a este workout não está disponível.', 'error');
         return;
       }
-      const loaded = await this.loadTabRecord(record);
+      const loaded = await this.loadTabRecord(record, { wasPersisted: true });
       if (!loaded || this.activeView !== 'player' || !this.player) return;
 
       if (!this.player.isAudioReady()) {
@@ -648,13 +914,22 @@ export class AppController {
     });
   }
 
-  private async loadTabRecord(record: TabRecord): Promise<boolean> {
+  private async loadTabRecord(
+    record: TabRecord,
+    options?: {
+      preParsedScore?: alphaTab.model.Score;
+      wasPersisted?: boolean;
+      onBeforeResolveBackingTrack?: () => Promise<TabRecord>;
+    }
+  ): Promise<boolean> {
     const seq = ++this.tabLoadSeq;
     this.workoutEngine.exit();
     this.activeTab = record;
+    this.activeBackingTrackRef = null;
     this.selectedRange = null;
     this.currentBar = 1;
     this.currentBarIndex = 0;
+    this.setBackingTrackState({ ...EMPTY_BACKING_TRACK_STATE });
     this.showPlayer();
     this.playerView.setLoading(true, `Carregando "${record.title}"...`);
     this.playerView.setSpeed(1);
@@ -665,21 +940,412 @@ export class AppController {
       if (seq !== this.tabLoadSeq || this.activeView !== 'player') {
         return false;
       }
-      await player.loadTab(record);
+      await player.loadTab(record, options?.preParsedScore);
       if (seq !== this.tabLoadSeq || this.activeView !== 'player') {
         return false;
       }
+      let activeRecord = record;
+      if (options?.onBeforeResolveBackingTrack) {
+        activeRecord = await options.onBeforeResolveBackingTrack();
+        if (seq !== this.tabLoadSeq || this.activeView !== 'player') {
+          return false;
+        }
+        this.activeTab = activeRecord;
+      }
       this.playerView.setLoading(false);
+      await this.resolveBackingTrackForActiveTab(activeRecord, seq);
       return true;
     } catch (err) {
       if (isLoadCancelledError(err) || seq !== this.tabLoadSeq) {
         return false;
       }
       this.playerView.setLoading(false);
+      this.activeTab = null;
+      if (options?.wasPersisted) {
+        await removeFromRecents(record.id).catch(() => {});
+      }
       const message = err instanceof Error ? err.message : String(err);
       showToast(`Erro ao carregar tablatura: ${message}`, 'error', 5000);
+      this.showHome();
       return false;
     }
+  }
+
+  private setBackingTrackState(next: BackingTrackState): void {
+    this.backingTrackState = next;
+    this.playerView.setBackingTrackState(next);
+    if (this.optionsDrawer.getIsOpen()) {
+      this.optionsDrawer.update(this.buildOptionsState());
+    }
+  }
+
+  private syncBackingTrackControlsFromPlayer(
+    partial: Partial<BackingTrackState> = {}
+  ): void {
+    const p = this.player;
+    this.setBackingTrackState({
+      ...this.backingTrackState,
+      mediaEnabled: p?.isMediaEnabled() ?? true,
+      mediaVolume: p?.getMediaVolume() ?? 1,
+      synthesizerEnabled: p?.isSynthesizerEnabled() ?? true,
+      synthesizerVolume: p?.getSynthesizerVolume() ?? 1,
+      offsetMs: p?.getBackingTrackOffsetMs() ?? this.backingTrackState.offsetMs,
+      hasNativeSyncPoints: p?.hasNativeSyncPoints() ?? false,
+      ...partial,
+    });
+  }
+
+  private async resolveBackingTrackForActiveTab(record: TabRecord, seq: number): Promise<void> {
+    const player = this.player;
+    if (!player || seq !== this.tabLoadSeq || this.activeView !== 'player') return;
+
+    let ref = await getBackingTrackRef(record.id);
+    if (!ref && record.backingTrack) {
+      ref = {
+        tabId: record.id,
+        fileName: record.backingTrack.fileName,
+        offsetMs: record.backingTrack.offsetMs,
+        updatedAt: Date.now(),
+      };
+    }
+
+    // Auto-discover `<baseName>.mp3` in linked library folders when tab is opened
+    if (!ref && !player.isEmbeddedBackingTrackActive()) {
+      const found = await findAudioInLibraryFolders(
+        [`${getFileBaseName(record.fileName)}.mp3`],
+        false
+      );
+      if (seq !== this.tabLoadSeq || this.activeView !== 'player') return;
+      if (found) {
+        ref = {
+          tabId: record.id,
+          fileName: found.fileName,
+          handle: found.handle,
+          offsetMs: 0,
+          updatedAt: Date.now(),
+        };
+        await saveBackingTrackRef(ref);
+        await updateTabMetadata(record.id, {
+          backingTrack: { fileName: found.fileName, offsetMs: 0 },
+        });
+        if (this.activeTab?.id === record.id) {
+          this.activeTab = {
+            ...this.activeTab,
+            backingTrack: { fileName: found.fileName, offsetMs: 0 },
+          };
+        }
+      }
+    }
+
+    if (seq !== this.tabLoadSeq || this.activeView !== 'player') return;
+    this.activeBackingTrackRef = ref ?? null;
+
+    if (!ref) {
+      if (player.isEmbeddedBackingTrackActive()) {
+        this.syncBackingTrackControlsFromPlayer({
+          status: 'embedded',
+          fileName: 'Áudio embutido (.gp)',
+          isEmbedded: true,
+        });
+      } else {
+        this.setBackingTrackState({ ...EMPTY_BACKING_TRACK_STATE });
+      }
+      return;
+    }
+
+    // 1. Session File in memory (no binary saved in IndexedDB)
+    const sessionFile = this.sessionAudioFiles.get(record.id);
+    if (sessionFile) {
+      await this.loadBackingTrackFileIntoPlayer(sessionFile, ref, seq);
+      return;
+    }
+
+    // 2. Persisted FileSystemFileHandle (Desktop Chromium)
+    if (ref.handle) {
+      const perm = await queryHandlePermission(ref.handle);
+      if (seq !== this.tabLoadSeq || this.activeView !== 'player') return;
+      if (perm === 'granted') {
+        try {
+          const file = await ref.handle.getFile();
+          await this.loadBackingTrackFileIntoPlayer(file, ref, seq);
+          return;
+        } catch {
+          // File may have been moved or deleted; fall through to folder search / reselect
+        }
+      } else if (perm === 'prompt') {
+        this.syncBackingTrackControlsFromPlayer({
+          status: 'needs-permission',
+          fileName: ref.fileName,
+          isEmbedded: false,
+          offsetMs: ref.offsetMs,
+        });
+        return;
+      }
+    }
+
+    // 3. Try auto-reconnecting by filename from linked library folders (e.g. after backup import)
+    const folderMatch = await findAudioInLibraryFolders(
+      [ref.fileName, `${getFileBaseName(record.fileName)}.mp3`],
+      false
+    );
+    if (seq !== this.tabLoadSeq || this.activeView !== 'player') return;
+    if (folderMatch) {
+      const updatedRef: BackingTrackHandleRecord = {
+        ...ref,
+        fileName: folderMatch.fileName,
+        handle: folderMatch.handle,
+        updatedAt: Date.now(),
+      };
+      this.activeBackingTrackRef = updatedRef;
+      await saveBackingTrackRef(updatedRef);
+      try {
+        const file = await folderMatch.handle.getFile();
+        await this.loadBackingTrackFileIntoPlayer(file, updatedRef, seq);
+        return;
+      } catch {
+        // fall through to needs-reselect
+      }
+    }
+
+    // 4. Fallback: tab opens normally with synthesizer and offers 1-click reconnect
+    this.syncBackingTrackControlsFromPlayer({
+      status: 'needs-reselect',
+      fileName: ref.fileName,
+      isEmbedded: false,
+      offsetMs: ref.offsetMs,
+    });
+  }
+
+  private async loadBackingTrackFileIntoPlayer(
+    file: File,
+    ref: BackingTrackHandleRecord,
+    seq: number
+  ): Promise<void> {
+    const player = this.player;
+    if (!player) return;
+
+    this.syncBackingTrackControlsFromPlayer({
+      status: 'loading',
+      fileName: ref.fileName,
+      isEmbedded: false,
+      offsetMs: ref.offsetMs,
+    });
+
+    try {
+      const buffer = await readFileAsArrayBuffer(file);
+      if (seq !== this.tabLoadSeq || this.activeView !== 'player') return;
+      player.setExternalBackingTrack(new Uint8Array(buffer), ref.offsetMs);
+      this.syncBackingTrackControlsFromPlayer({
+        status: 'loaded',
+        fileName: ref.fileName,
+        isEmbedded: false,
+        offsetMs: player.getBackingTrackOffsetMs(),
+        errorMessage: undefined,
+      });
+    } catch (err) {
+      if (seq !== this.tabLoadSeq) return;
+      const msg = err instanceof Error ? err.message : String(err);
+      this.syncBackingTrackControlsFromPlayer({
+        status: 'error',
+        fileName: ref.fileName,
+        isEmbedded: false,
+        errorMessage: msg,
+      });
+      showToast(`Erro ao carregar backing track "${ref.fileName}": ${msg}`, 'error', 5000);
+    }
+  }
+
+  private async attachAudioToActiveTab(entry: PickedFileEntry): Promise<void> {
+    if (!this.activeTab || !this.player) return;
+    if (!isAudioFileName(entry.file.name)) {
+      showToast(
+        `Formato de áudio não suportado: "${entry.file.name}". Extensões aceitas: ${AUDIO_EXTENSIONS.join(', ')}.`,
+        'error',
+        5500
+      );
+      return;
+    }
+    const tabId = this.activeTab.id;
+    const seq = this.tabLoadSeq;
+    const prevOffset =
+      this.activeBackingTrackRef?.fileName === entry.file.name
+        ? this.activeBackingTrackRef.offsetMs
+        : 0;
+
+    const ref: BackingTrackHandleRecord = {
+      tabId,
+      fileName: entry.file.name,
+      handle: entry.handle,
+      offsetMs: prevOffset,
+      updatedAt: Date.now(),
+    };
+
+    this.sessionAudioFiles.set(tabId, entry.file);
+    this.activeBackingTrackRef = ref;
+    await saveBackingTrackRef(ref);
+    await updateTabMetadata(tabId, {
+      backingTrack: { fileName: entry.file.name, offsetMs: prevOffset },
+    });
+    this.activeTab = {
+      ...this.activeTab,
+      backingTrack: { fileName: entry.file.name, offsetMs: prevOffset },
+    };
+
+    await this.loadBackingTrackFileIntoPlayer(entry.file, ref, seq);
+    showToast(`Backing track "${entry.file.name}" carregado!`, 'success');
+  }
+
+  private async handleSelectBackingTrack(): Promise<void> {
+    if (!this.activeTab) return;
+    if (supportsFileSystemAccess()) {
+      const picked = await pickAudioWithFsPicker();
+      if (picked === 'cancelled') return;
+      if (picked !== null) {
+        await this.attachAudioToActiveTab(picked);
+        return;
+      }
+    }
+    this.audioFileInput.click();
+  }
+
+  private async handleReconnectBackingTrack(): Promise<void> {
+    if (!this.activeTab || !this.player) return;
+    const ref = this.activeBackingTrackRef;
+    const seq = this.tabLoadSeq;
+
+    if (ref?.handle) {
+      const granted = await requestHandlePermission(ref.handle);
+      if (granted) {
+        try {
+          const file = await ref.handle.getFile();
+          this.sessionAudioFiles.set(this.activeTab.id, file);
+          await this.loadBackingTrackFileIntoPlayer(file, ref, seq);
+          showToast(`Backing track "${ref.fileName}" reconectado!`, 'success');
+          return;
+        } catch {
+          // File moved or missing; try folder search below
+        }
+      }
+    }
+
+    if (ref) {
+      const found = await findAudioInLibraryFolders(
+        [ref.fileName, `${getFileBaseName(this.activeTab.fileName)}.mp3`],
+        true
+      );
+      if (found) {
+        try {
+          const file = await found.handle.getFile();
+          const updatedRef: BackingTrackHandleRecord = {
+            ...ref,
+            fileName: found.fileName,
+            handle: found.handle,
+            updatedAt: Date.now(),
+          };
+          this.activeBackingTrackRef = updatedRef;
+          this.sessionAudioFiles.set(this.activeTab.id, file);
+          await saveBackingTrackRef(updatedRef);
+          await this.loadBackingTrackFileIntoPlayer(file, updatedRef, seq);
+          showToast(`Backing track "${found.fileName}" reconectado!`, 'success');
+          return;
+        } catch {
+          // Fall through to manual picker
+        }
+      }
+    }
+
+    await this.handleSelectBackingTrack();
+  }
+
+  private async handleBackingTrackQuickAction(): Promise<void> {
+    const status = this.backingTrackState.status;
+    if (status === 'needs-permission' || status === 'needs-reselect' || status === 'error') {
+      await this.handleReconnectBackingTrack();
+      return;
+    }
+    if (status === 'loaded' || status === 'embedded') {
+      this.handleMediaEnabledChange(!this.backingTrackState.mediaEnabled);
+    }
+  }
+
+  private async handleRemoveBackingTrack(): Promise<void> {
+    if (!this.activeTab || !this.player) return;
+    const tabId = this.activeTab.id;
+    this.sessionAudioFiles.delete(tabId);
+    this.activeBackingTrackRef = null;
+    await deleteBackingTrackRef(tabId);
+    await updateTabMetadata(tabId, { backingTrack: undefined });
+    this.activeTab = { ...this.activeTab, backingTrack: undefined };
+    this.player.clearExternalBackingTrack();
+
+    if (this.player.isEmbeddedBackingTrackActive()) {
+      this.syncBackingTrackControlsFromPlayer({
+        status: 'embedded',
+        fileName: 'Áudio embutido (.gp)',
+        isEmbedded: true,
+        offsetMs: 0,
+      });
+    } else {
+      this.setBackingTrackState({ ...EMPTY_BACKING_TRACK_STATE });
+    }
+    showToast('Backing track desvinculado.');
+  }
+
+  private handleMediaEnabledChange(enabled: boolean): void {
+    this.player?.setMediaEnabled(enabled);
+    this.syncBackingTrackControlsFromPlayer({ mediaEnabled: enabled });
+    this.refreshFretboardBar(this.currentBarIndex);
+  }
+
+  private handleMediaVolumeChange(volume: number): void {
+    const applied = this.player?.setMediaVolume(volume) ?? volume;
+    this.backingTrackState = { ...this.backingTrackState, mediaVolume: applied };
+  }
+
+  private handleSynthesizerEnabledChange(enabled: boolean): void {
+    this.player?.setSynthesizerEnabled(enabled);
+    this.syncBackingTrackControlsFromPlayer({ synthesizerEnabled: enabled });
+  }
+
+  private handleSynthesizerVolumeChange(volume: number): void {
+    const applied = this.player?.setSynthesizerVolume(volume) ?? volume;
+    this.backingTrackState = { ...this.backingTrackState, synthesizerVolume: applied };
+  }
+
+  private async handleBackingTrackOffsetChange(offsetMs: number): Promise<void> {
+    if (!this.player) return;
+    const applied = this.player.setBackingTrackOffsetMs(offsetMs);
+    this.syncBackingTrackControlsFromPlayer({ offsetMs: applied });
+
+    if (this.activeTab && this.activeBackingTrackRef) {
+      this.activeBackingTrackRef = {
+        ...this.activeBackingTrackRef,
+        offsetMs: applied,
+      };
+      await updateBackingTrackOffset(this.activeTab.id, applied);
+      await updateTabMetadata(this.activeTab.id, {
+        backingTrack: { fileName: this.activeBackingTrackRef.fileName, offsetMs: applied },
+      });
+      this.activeTab = {
+        ...this.activeTab,
+        backingTrack: { fileName: this.activeBackingTrackRef.fileName, offsetMs: applied },
+      };
+    }
+  }
+
+  private async handleAddLibraryFolder(): Promise<void> {
+    await this.runSafe('Não foi possível vincular a pasta', async () => {
+      const folder = await pickLibraryFolderWithPicker();
+      if (!folder) return;
+      await this.refreshHomeData(true);
+      showToast(`Pasta "${folder.name}" vinculada para busca automática de .mp3!`, 'success');
+    });
+  }
+
+  private async handleRemoveLibraryFolder(folderId: string): Promise<void> {
+    await deleteLibraryFolder(folderId);
+    await this.refreshHomeData(true);
+    showToast('Pasta desvinculada.');
   }
 
   private handleScoreLoaded(score: alphaTab.model.Score): void {
@@ -733,7 +1399,9 @@ export class AppController {
     if (!this.preferences.fretboardVisible || !this.currentTrackHasFrets || !this.player) return;
     const track = this.player.getSelectedTrack();
     if (!track) return;
-    const transpose = this.player.getTransposeSemitones();
+    const transpose = this.player.isBackingTrackDrivingPlayback()
+      ? 0
+      : this.player.getTransposeSemitones();
     const positions = extractBarPositions(track, barIndex, transpose);
     const cacheKey = `${this.activeTab?.id ?? ''}|${this.player.getSelectedTrackIndex()}|${barIndex}|${transpose}`;
     this.playerView.fretboard.setBarPositions(positions, barIndex + 1, cacheKey);
@@ -898,6 +1566,7 @@ export class AppController {
       metronomeEnabled: this.player?.getMixer().isMetronomeEnabled() ?? false,
       countInEnabled: this.player?.getMixer().isCountInEnabled() ?? false,
       customSoundFontName: this.customSoundFontName,
+      backingTrack: this.backingTrackState,
       tracks: this.player?.getMixer().getStates() ?? [],
       preferences: this.preferences,
     };
@@ -981,6 +1650,14 @@ export class AppController {
   }
 
   private async handleImportSoundFont(file: File): Promise<void> {
+    if (!isSoundFontFileName(file.name)) {
+      showToast(
+        `Extensão de SoundFont não suportada: "${file.name}". Use um arquivo .sf2 ou .sf3.`,
+        'error',
+        5000
+      );
+      return;
+    }
     await this.runSafe('Erro ao importar SoundFont', async () => {
       const data = await readFileAsArrayBuffer(file);
       await saveCustomSoundFont(file.name, data);
@@ -1027,6 +1704,14 @@ export class AppController {
   }
 
   private async handleImportBackupFile(file: File): Promise<void> {
+    if (!isBackupFileName(file.name)) {
+      showToast(
+        `Extensão de backup não suportada: "${file.name}". Use um arquivo .json.`,
+        'error',
+        5000
+      );
+      return;
+    }
     await this.runSafe('Erro ao importar backup', async () => {
       const text = await readFileAsText(file);
       const result = await importBackup(text);

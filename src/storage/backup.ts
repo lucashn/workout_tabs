@@ -1,7 +1,10 @@
 import { idbGetAll, runTx } from './db';
 import { getTabById, type TabBlobRecord } from './tabRepository';
+import { clampBackingTrackOffsetMs } from './backingTrackStore';
 import { clampWorkoutNumbers } from '../workouts/workoutEngine';
 import type {
+  BackingTrackHandleRecord,
+  BackingTrackLinkMeta,
   BackupPayload,
   BackupTabEntry,
   TabMetadata,
@@ -64,6 +67,15 @@ function normalizeTabEntry(raw: unknown): { meta: TabMetadata; blob: TabBlobReco
 
   const now = Date.now();
   const fileName = typeof entry.fileName === 'string' && entry.fileName ? entry.fileName : `${entry.id}.gp`;
+  const rawBt = entry.backingTrack as Partial<BackingTrackLinkMeta> | undefined;
+  const backingTrack: BackingTrackLinkMeta | undefined =
+    rawBt && typeof rawBt.fileName === 'string' && rawBt.fileName.trim()
+      ? {
+          fileName: rawBt.fileName.trim(),
+          offsetMs: clampBackingTrackOffsetMs(asFiniteNumber(rawBt.offsetMs, 0)),
+        }
+      : undefined;
+
   const meta: TabMetadata = {
     id: entry.id,
     fileName,
@@ -77,6 +89,7 @@ function normalizeTabEntry(raw: unknown): { meta: TabMetadata; blob: TabBlobReco
     lastOpenedAt: asFiniteNumber(entry.lastOpenedAt, now),
     createdAt: asFiniteNumber(entry.createdAt, now),
     isBuiltIn: typeof entry.isBuiltIn === 'boolean' ? entry.isBuiltIn : undefined,
+    backingTrack,
   };
 
   return { meta, blob: { id: entry.id, data } };
@@ -156,13 +169,18 @@ export async function importBackup(
   const normalizedTabs = payload.tabs.map(normalizeTabEntry);
   const normalizedWorkouts = payload.workouts.map(normalizeWorkout);
 
-  const existingMeta = await idbGetAll<TabMetadata>('tabs');
+  const [existingMeta, existingBt] = await Promise.all([
+    idbGetAll<TabMetadata>('tabs'),
+    idbGetAll<BackingTrackHandleRecord>('backingTracks'),
+  ]);
   const existingRecentsById = new Map(existingMeta.map((t) => [t.id, t.inRecents]));
+  const existingBtById = new Map(existingBt.map((b) => [b.tabId, b]));
 
-  await runTx(['tabs', 'tabBlobs', 'workouts'], 'readwrite', (tx) => {
+  await runTx(['tabs', 'tabBlobs', 'workouts', 'backingTracks'], 'readwrite', (tx) => {
     const tabsStore = tx.objectStore('tabs');
     const blobsStore = tx.objectStore('tabBlobs');
     const workoutsStore = tx.objectStore('workouts');
+    const btStore = tx.objectStore('backingTracks');
 
     for (const { meta, blob } of normalizedTabs) {
       const existingInRecents = existingRecentsById.get(meta.id);
@@ -172,6 +190,17 @@ export async function importBackup(
       };
       tabsStore.put(merged);
       blobsStore.put(blob);
+
+      if (meta.backingTrack) {
+        const prevBt = existingBtById.get(meta.id);
+        btStore.put({
+          tabId: meta.id,
+          fileName: meta.backingTrack.fileName,
+          handle: prevBt?.fileName === meta.backingTrack.fileName ? prevBt.handle : undefined,
+          offsetMs: meta.backingTrack.offsetMs,
+          updatedAt: Date.now(),
+        } satisfies BackingTrackHandleRecord);
+      }
     }
 
     for (const workout of normalizedWorkouts) {

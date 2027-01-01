@@ -1,4 +1,5 @@
 import type {
+  BackingTrackState,
   DevicePreferences,
   FretboardLabelMode,
   NotationProfile,
@@ -19,6 +20,7 @@ export interface OptionsDrawerState {
   metronomeEnabled: boolean;
   countInEnabled: boolean;
   customSoundFontName: string | null;
+  backingTrack: BackingTrackState;
   tracks: TrackMixerState[];
   preferences: DevicePreferences;
 }
@@ -37,6 +39,14 @@ export interface OptionsDrawerCallbacks {
   onCountInChange: (enabled: boolean) => void;
   onImportSoundFont: () => void;
   onResetSoundFont: () => void;
+  onSelectBackingTrack: () => void;
+  onReconnectBackingTrack: () => void;
+  onRemoveBackingTrack: () => void;
+  onMediaEnabledChange: (enabled: boolean) => void;
+  onMediaVolumeChange: (volume: number) => void;
+  onSynthesizerEnabledChange: (enabled: boolean) => void;
+  onSynthesizerVolumeChange: (volume: number) => void;
+  onBackingTrackOffsetChange: (offsetMs: number) => void;
   onFretboardVisibleChange: (visible: boolean) => void;
   onFretboardLabelModeChange: (mode: FretboardLabelMode) => void;
   onFretboardLeftHandedChange: (leftHanded: boolean) => void;
@@ -91,7 +101,9 @@ export class OptionsDrawer {
 
   private getStructureKey(): string {
     const s = this.state;
-    return `${s.customSoundFontName ?? ''}|${s.tracks.map((t) => `${t.index}:${t.name}`).join(',')}`;
+    const bt = s.backingTrack;
+    const btKey = `${bt.status}:${bt.fileName ?? ''}:${bt.isEmbedded ? 1 : 0}:${bt.hasNativeSyncPoints ? 1 : 0}:${bt.errorMessage ?? ''}`;
+    return `${s.customSoundFontName ?? ''}|${btKey}|${s.tracks.map((t) => `${t.index}:${t.name}`).join(',')}`;
   }
 
   private syncOrRenderBody(preserveScroll: boolean): void {
@@ -104,6 +116,99 @@ export class OptionsDrawer {
       return;
     }
     this.syncBodyInPlace();
+  }
+
+  private renderBackingTrackBox(): string {
+    const bt = this.state.backingTrack;
+    const isLoaded = bt.status === 'loaded' || bt.status === 'embedded';
+    const needsReconnect = bt.status === 'needs-permission' || bt.status === 'needs-reselect';
+
+    let statusText = 'Nenhum selecionado';
+    if (bt.status === 'loading') {
+      statusText = `Carregando ${escapeHtml(bt.fileName ?? 'áudio')}…`;
+    } else if (bt.status === 'embedded') {
+      statusText = 'Áudio embutido no arquivo (.gp)';
+    } else if (bt.status === 'loaded') {
+      statusText = escapeHtml(bt.fileName ?? 'Áudio externo');
+    } else if (bt.status === 'needs-permission') {
+      statusText = `${escapeHtml(bt.fileName ?? 'Áudio')} (aguardando permissão)`;
+    } else if (bt.status === 'needs-reselect') {
+      statusText = `${escapeHtml(bt.fileName ?? 'Áudio')} (selecionar novamente)`;
+    } else if (bt.status === 'error') {
+      statusText = escapeHtml(bt.errorMessage || 'Erro ao carregar áudio');
+    }
+
+    return `
+      <div class="soundfont-box backing-track-box">
+        <div>
+          <strong>Backing Track:</strong> ${statusText}
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          ${
+            needsReconnect
+              ? `<button type="button" class="btn btn-primary btn-sm" data-action="bt-reconnect" title="Reconectar arquivo de backing track">${bt.status === 'needs-permission' ? 'Reconectar' : 'Selecionar novamente'}</button>`
+              : ''
+          }
+          <button type="button" class="btn btn-secondary btn-sm" data-action="bt-select" title="Selecionar arquivo de áudio (.mp3, .wav, .ogg, .m4a, .flac)">
+            ${bt.status === 'none' ? 'Selecionar áudio' : 'Trocar áudio'}
+          </button>
+          ${
+            bt.status !== 'none' && !bt.isEmbedded
+              ? `<button type="button" class="btn btn-ghost btn-sm" data-action="bt-remove" title="Desvincular backing track desta tablatura">Remover</button>`
+              : ''
+          }
+        </div>
+        ${
+          isLoaded
+            ? `
+            <div class="bt-controls">
+              <div class="setting-row">
+                <span class="setting-label">Tocar Backing Track</span>
+                <button type="button" class="toggle" data-toggle="bt-media" title="Ligar ou desligar o áudio do backing track" aria-label="Alternar backing track"></button>
+              </div>
+              <div class="mixer-row">
+                <div class="mixer-row-top">
+                  <span class="mixer-track-name">Volume Backing Track</span>
+                  <span class="badge" data-role="bt-media-vol-label">100%</span>
+                </div>
+                <input type="range" class="mixer-slider" min="0" max="1" step="0.05" data-role="bt-media-volume" aria-label="Volume do backing track" />
+              </div>
+              <div class="setting-row">
+                <span class="setting-label">Tocar Sintetizador</span>
+                <button type="button" class="toggle" data-toggle="bt-synth" title="Ligar ou desligar o áudio sintetizado (MIDI)" aria-label="Alternar sintetizador"></button>
+              </div>
+              <div class="mixer-row">
+                <div class="mixer-row-top">
+                  <span class="mixer-track-name">Volume Sintetizador</span>
+                  <span class="badge" data-role="bt-synth-vol-label">100%</span>
+                </div>
+                <input type="range" class="mixer-slider" min="0" max="1" step="0.05" data-role="bt-synth-volume" aria-label="Volume do sintetizador" />
+              </div>
+              ${
+                bt.hasNativeSyncPoints
+                  ? `<span class="setting-hint">Sincronização: pontos de sync nativos do arquivo (.gp).</span>`
+                  : `
+                  <div class="bt-offset-block">
+                    <div class="mixer-row-top">
+                      <span class="setting-label">Deslocamento inicial (offset)</span>
+                      <span class="badge" data-role="bt-offset-val">0 ms</span>
+                    </div>
+                    <div class="bt-offset-buttons">
+                      <button type="button" class="btn btn-secondary btn-sm" data-bt-offset="-500" title="Adiantar áudio em 500 ms">−500</button>
+                      <button type="button" class="btn btn-secondary btn-sm" data-bt-offset="-50" title="Adiantar áudio em 50 ms">−50</button>
+                      <button type="button" class="btn btn-ghost btn-sm" data-bt-offset="reset" title="Zerar deslocamento">0</button>
+                      <button type="button" class="btn btn-secondary btn-sm" data-bt-offset="50" title="Atrasar início da tablatura no áudio em 50 ms">+50</button>
+                      <button type="button" class="btn btn-secondary btn-sm" data-bt-offset="500" title="Atrasar início da tablatura no áudio em 500 ms">+500</button>
+                    </div>
+                  </div>
+                `
+              }
+            </div>
+          `
+            : ''
+        }
+      </div>
+    `;
   }
 
   private syncBodyInPlace(): void {
@@ -120,6 +225,9 @@ export class OptionsDrawer {
     syncGroup('data-label-mode', p.fretboardLabelMode);
     syncGroup('data-theme-choice', p.theme);
 
+    const bt = s.backingTrack;
+    const btActive = (bt.status === 'loaded' || bt.status === 'embedded') && bt.mediaEnabled;
+
     const toggleValues: Record<string, boolean> = {
       chords: s.chordDiagrams,
       lyrics: s.lyrics,
@@ -127,6 +235,8 @@ export class OptionsDrawer {
       countin: s.countInEnabled,
       fretboard: p.fretboardVisible,
       lefthanded: p.fretboardLeftHanded,
+      'bt-media': bt.mediaEnabled,
+      'bt-synth': bt.synthesizerEnabled,
     };
     for (const [key, on] of Object.entries(toggleValues)) {
       const btn = this.bodyEl.querySelector<HTMLButtonElement>(`[data-toggle="${key}"]`);
@@ -138,7 +248,33 @@ export class OptionsDrawer {
 
     const transposeVal = this.bodyEl.querySelector('.stepper-val');
     if (transposeVal) {
-      transposeVal.textContent = s.transposeSemitones > 0 ? `+${s.transposeSemitones}` : String(s.transposeSemitones);
+      const shown = btActive ? 0 : s.transposeSemitones;
+      transposeVal.textContent = shown > 0 ? `+${shown}` : String(shown);
+    }
+    this.bodyEl.querySelectorAll<HTMLButtonElement>('[data-transpose]').forEach((btn) => {
+      btn.disabled = btActive;
+    });
+    this.bodyEl
+      .querySelector<HTMLElement>('[data-role="transpose-disabled-hint"]')
+      ?.classList.toggle('hidden', !btActive);
+
+    const btMediaLabel = this.bodyEl.querySelector<HTMLElement>('[data-role="bt-media-vol-label"]');
+    if (btMediaLabel) btMediaLabel.textContent = `${Math.round(bt.mediaVolume * 100)}%`;
+    const btMediaInput = this.bodyEl.querySelector<HTMLInputElement>('[data-role="bt-media-volume"]');
+    if (btMediaInput && document.activeElement !== btMediaInput) {
+      btMediaInput.value = String(bt.mediaVolume);
+    }
+
+    const btSynthLabel = this.bodyEl.querySelector<HTMLElement>('[data-role="bt-synth-vol-label"]');
+    if (btSynthLabel) btSynthLabel.textContent = `${Math.round(bt.synthesizerVolume * 100)}%`;
+    const btSynthInput = this.bodyEl.querySelector<HTMLInputElement>('[data-role="bt-synth-volume"]');
+    if (btSynthInput && document.activeElement !== btSynthInput) {
+      btSynthInput.value = String(bt.synthesizerVolume);
+    }
+
+    const offsetLabel = this.bodyEl.querySelector<HTMLElement>('[data-role="bt-offset-val"]');
+    if (offsetLabel) {
+      offsetLabel.textContent = `${bt.offsetMs > 0 ? '+' : ''}${bt.offsetMs} ms`;
     }
 
     const masterVolLabel = this.bodyEl.querySelector<HTMLElement>('[data-role="master-vol-label"]');
@@ -206,7 +342,10 @@ export class OptionsDrawer {
           <button type="button" class="toggle" data-toggle="lyrics" title="Mostrar ou ocultar letras da música" aria-label="Alternar letras"></button>
         </div>
         <div class="setting-row">
-          <span class="setting-label">Transposição</span>
+          <span class="setting-label">
+            Transposição
+            <span class="setting-hint hidden" data-role="transpose-disabled-hint">Disponível apenas com o backing track desligado</span>
+          </span>
           <div class="stepper seg-control">
             <button type="button" data-transpose="-1" title="Transpor áudio 1 semitom abaixo" aria-label="Diminuir semitom">−</button>
             <span class="stepper-val">0</span>
@@ -217,6 +356,7 @@ export class OptionsDrawer {
 
       <section class="drawer-section">
         <h3>Mixer &amp; Áudio</h3>
+        ${this.renderBackingTrackBox()}
         <div class="mixer-row">
           <div class="mixer-row-top">
             <span class="mixer-track-name">Volume geral (Boost)</span>
@@ -335,6 +475,15 @@ export class OptionsDrawer {
     if (d.solo !== undefined) return this.callbacks.onTrackSoloToggle(Number(d.solo));
     if (d.action === 'import-sf') return this.callbacks.onImportSoundFont();
     if (d.action === 'reset-sf') return this.callbacks.onResetSoundFont();
+    if (d.action === 'bt-select') return this.callbacks.onSelectBackingTrack();
+    if (d.action === 'bt-reconnect') return this.callbacks.onReconnectBackingTrack();
+    if (d.action === 'bt-remove') return this.callbacks.onRemoveBackingTrack();
+
+    if (d.btOffset) {
+      const next =
+        d.btOffset === 'reset' ? 0 : this.state.backingTrack.offsetMs + Number(d.btOffset);
+      return this.callbacks.onBackingTrackOffsetChange(next);
+    }
 
     if (d.toggle) {
       const toggleHandlers: Record<string, () => void> = {
@@ -344,6 +493,8 @@ export class OptionsDrawer {
         countin: () => this.callbacks.onCountInChange(!this.state.countInEnabled),
         fretboard: () => this.callbacks.onFretboardVisibleChange(!this.state.preferences.fretboardVisible),
         lefthanded: () => this.callbacks.onFretboardLeftHandedChange(!this.state.preferences.fretboardLeftHanded),
+        'bt-media': () => this.callbacks.onMediaEnabledChange(!this.state.backingTrack.mediaEnabled),
+        'bt-synth': () => this.callbacks.onSynthesizerEnabledChange(!this.state.backingTrack.synthesizerEnabled),
       };
       toggleHandlers[d.toggle]?.();
     }
@@ -358,6 +509,22 @@ export class OptionsDrawer {
       const label = this.bodyEl.querySelector<HTMLElement>('[data-role="master-vol-label"]');
       if (label) label.textContent = `${Math.round(value * 100)}%`;
       this.callbacks.onMasterVolumeChange(value);
+      return;
+    }
+
+    if (input.dataset.role === 'bt-media-volume') {
+      const value = Number(input.value);
+      const label = this.bodyEl.querySelector<HTMLElement>('[data-role="bt-media-vol-label"]');
+      if (label) label.textContent = `${Math.round(value * 100)}%`;
+      this.callbacks.onMediaVolumeChange(value);
+      return;
+    }
+
+    if (input.dataset.role === 'bt-synth-volume') {
+      const value = Number(input.value);
+      const label = this.bodyEl.querySelector<HTMLElement>('[data-role="bt-synth-vol-label"]');
+      if (label) label.textContent = `${Math.round(value * 100)}%`;
+      this.callbacks.onSynthesizerVolumeChange(value);
       return;
     }
 
