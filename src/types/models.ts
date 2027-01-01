@@ -12,6 +12,12 @@ export interface BackingTrackLinkMeta {
   offsetMs: number;
 }
 
+export interface TabMixSettings {
+  trackVolumes?: Record<number, number>;
+  mediaVolume?: number;
+  synthesizerVolume?: number;
+}
+
 export interface TabRecord {
   id: string;
   fileName: string;
@@ -27,6 +33,7 @@ export interface TabRecord {
   createdAt: number;
   isBuiltIn?: boolean;
   backingTrack?: BackingTrackLinkMeta;
+  mix?: TabMixSettings;
 }
 
 export interface BackingTrackHandleRecord {

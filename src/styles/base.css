@@ -310,6 +310,56 @@ select:focus-visible {
   color: var(--text-secondary);
 }
 
+.single-instance-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 4000;
+  background: var(--bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.single-instance-card {
+  width: min(100%, 440px);
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 32px 28px;
+  text-align: center;
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.single-instance-card img {
+  width: 56px;
+  height: 56px;
+  border-radius: 14px;
+}
+
+.single-instance-card h2 {
+  margin: 4px 0 0;
+  font-size: 1.25rem;
+  color: var(--text-primary);
+}
+
+.single-instance-card p {
+  margin: 0;
+  font-size: 0.94rem;
+  color: var(--text-secondary);
+}
+
+.single-instance-actions {
+  margin-top: 8px;
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+}
+
 @media (max-width: 768px) {
   .btn,
   .btn-icon,

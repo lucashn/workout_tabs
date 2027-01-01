@@ -8,6 +8,7 @@ import type {
   BackupPayload,
   BackupTabEntry,
   TabMetadata,
+  TabMixSettings,
   TrackSummary,
   WorkoutRecord,
 } from '../types/models';
@@ -47,6 +48,37 @@ function normalizeTracks(value: unknown): TrackSummary[] {
       isPercussion: Boolean(t.isPercussion),
       stringCount: Math.max(0, Math.round(asFiniteNumber(t.stringCount, 0))),
     }));
+}
+
+function clampUnitVolume(value: number): number {
+  return Math.round(Math.max(0, Math.min(1, value)) * 100) / 100;
+}
+
+function normalizeTabMix(value: unknown): TabMixSettings | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const raw = value as Record<string, unknown>;
+  const mix: TabMixSettings = {};
+
+  if (typeof raw.mediaVolume === 'number' && Number.isFinite(raw.mediaVolume)) {
+    mix.mediaVolume = clampUnitVolume(raw.mediaVolume);
+  }
+  if (typeof raw.synthesizerVolume === 'number' && Number.isFinite(raw.synthesizerVolume)) {
+    mix.synthesizerVolume = clampUnitVolume(raw.synthesizerVolume);
+  }
+  if (raw.trackVolumes && typeof raw.trackVolumes === 'object') {
+    const cleaned: Record<number, number> = {};
+    for (const [k, v] of Object.entries(raw.trackVolumes as Record<string, unknown>)) {
+      const idx = Number(k);
+      if (Number.isInteger(idx) && idx >= 0 && typeof v === 'number' && Number.isFinite(v)) {
+        cleaned[idx] = clampUnitVolume(v);
+      }
+    }
+    if (Object.keys(cleaned).length > 0) {
+      mix.trackVolumes = cleaned;
+    }
+  }
+
+  return Object.keys(mix).length > 0 ? mix : undefined;
 }
 
 function normalizeTabEntry(raw: unknown): { meta: TabMetadata; blob: TabBlobRecord } {
@@ -90,6 +122,7 @@ function normalizeTabEntry(raw: unknown): { meta: TabMetadata; blob: TabBlobReco
     createdAt: asFiniteNumber(entry.createdAt, now),
     isBuiltIn: typeof entry.isBuiltIn === 'boolean' ? entry.isBuiltIn : undefined,
     backingTrack,
+    mix: normalizeTabMix(entry.mix),
   };
 
   return { meta, blob: { id: entry.id, data } };

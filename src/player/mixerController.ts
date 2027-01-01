@@ -49,12 +49,29 @@ export class MixerController {
     fn(state, track);
   }
 
-  setTrackVolume(trackIndex: number, volume: number): void {
-    const clamped = Math.max(0, Math.min(1, volume));
+  reapplyToApi(): void {
+    const api = this.getApi();
+    if (!api) return;
+    api.masterVolume = this.masterVolume;
+    api.metronomeVolume = this.metronomeEnabled ? 1 : 0;
+    api.countInVolume = this.countInEnabled ? 1 : 0;
+    for (let i = 0; i < this.tracks.length; i++) {
+      const track = this.tracks[i];
+      const state = this.states[i];
+      if (!track || !state) continue;
+      api.changeTrackVolume([track], state.volume);
+      api.changeTrackMute([track], state.mute);
+      api.changeTrackSolo([track], state.solo);
+    }
+  }
+
+  setTrackVolume(trackIndex: number, volume: number): number {
+    const clamped = Math.round(Math.max(0, Math.min(1, volume)) * 100) / 100;
     this.withTrack(trackIndex, (state, track) => {
       state.volume = clamped;
       this.getApi()?.changeTrackVolume([track], clamped);
     });
+    return clamped;
   }
 
   setTrackMute(trackIndex: number, muted: boolean): void {

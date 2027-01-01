@@ -29,6 +29,9 @@ export default defineConfig({
         orientation: 'any',
         start_url: './',
         scope: './',
+        launch_handler: {
+          client_mode: ['focus-existing', 'auto'],
+        },
         icons: [
           {
             src: './icons/icon-192.png',

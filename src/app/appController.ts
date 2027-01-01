@@ -4,6 +4,7 @@ import type {
   BackingTrackState,
   DevicePreferences,
   PlaybackBarRange,
+  TabMixSettings,
   TabRecord,
   TrackSummary,
   WorkoutRecord,
@@ -12,6 +13,7 @@ import { BUILT_IN_TABS, encodeAlphaTex, type BuiltInTabDefinition } from '../sam
 import { generateId, sha256Hex } from '../storage/hash';
 import {
   getTabById,
+  getTabMetadataById,
   listAllTabMetadata,
   removeFromRecents,
   saveTab,
@@ -160,7 +162,12 @@ export class AppController {
   private restoringWorkoutRange = false;
   private detachShortcuts: (() => void) | null = null;
   private detachDragDrop: (() => void) | null = null;
+  private pendingMixSave: { tabId: string; mix: TabMixSettings } | null = null;
+  private mixSaveTimer: number | null = null;
   private orientationLocked = false;
+  private readonly handlePageHide = () => {
+    this.flushPendingMixSave();
+  };
   private readonly handleOrientationChange = () => {
     if (isLandscapeOrientation()) {
       this.playerView.setLandscapeHintVisible(false);
@@ -334,7 +341,13 @@ export class AppController {
           this.refreshFretboardBar(this.currentBarIndex);
         }),
       onTrackVolumeChange: (trackIndex, volume) => {
-        this.player?.getMixer().setTrackVolume(trackIndex, volume);
+        const applied = this.player?.getMixer().setTrackVolume(trackIndex, volume) ?? volume;
+        this.saveActiveTabMixPatch({
+          trackVolumes: {
+            ...(this.activeTab?.mix?.trackVolumes ?? {}),
+            [trackIndex]: applied,
+          },
+        });
       },
       onMasterVolumeChange: (volume) => {
         const applied = this.player?.getMixer().setMasterVolume(volume) ?? volume;
@@ -425,6 +438,7 @@ export class AppController {
     );
     window.addEventListener('resize', this.handleOrientationChange);
     window.addEventListener('orientationchange', this.handleOrientationChange);
+    window.addEventListener('pagehide', this.handlePageHide);
 
     this.detachShortcuts = attachKeyboardShortcuts({
       isActive: () =>
@@ -457,11 +471,27 @@ export class AppController {
     setupFileHandlingLaunchQueue((entries) => void this.openPickedEntries(entries));
   }
 
+  suspendToBackground(): void {
+    this.flushPendingMixSave();
+    this.workoutEngine.exit();
+    this.player?.stop();
+    void this.wakeLock.release();
+    this.optionsDrawer.close();
+    this.loopWorkoutPanel.close();
+    this.aboutModal.close();
+  }
+
+  resumeFromBackground(): void {
+    void this.refreshHomeData(true);
+  }
+
   destroy(): void {
+    this.flushPendingMixSave();
     this.detachShortcuts?.();
     this.detachDragDrop?.();
     window.removeEventListener('resize', this.handleOrientationChange);
     window.removeEventListener('orientationchange', this.handleOrientationChange);
+    window.removeEventListener('pagehide', this.handlePageHide);
     if (this.orientationLocked) {
       unlockOrientation();
       this.orientationLocked = false;
@@ -624,6 +654,7 @@ export class AppController {
   }
 
   private showHome(): void {
+    this.flushPendingMixSave();
     this.tabLoadSeq += 1;
     this.workoutEngine.exit();
     this.player?.stop();
@@ -789,6 +820,7 @@ export class AppController {
 
         if (!primaryItem) {
           const id = await sha256Hex(data);
+          const existingMeta = await getTabMetadataById(id);
           const now = Date.now();
           const candidate: TabRecord = {
             id,
@@ -802,7 +834,9 @@ export class AppController {
             barCount: score.masterBars.length,
             inRecents: true,
             lastOpenedAt: now,
-            createdAt: now,
+            createdAt: existingMeta?.createdAt ?? now,
+            backingTrack: existingMeta?.backingTrack,
+            mix: existingMeta?.mix,
           };
           primaryItem = { tab, audio, format, data, score, candidate };
         } else {
@@ -923,6 +957,7 @@ export class AppController {
     }
   ): Promise<boolean> {
     const seq = ++this.tabLoadSeq;
+    this.flushPendingMixSave();
     this.workoutEngine.exit();
     this.activeTab = record;
     this.activeBackingTrackRef = null;
@@ -1297,9 +1332,43 @@ export class AppController {
     this.refreshFretboardBar(this.currentBarIndex);
   }
 
+  private saveActiveTabMixPatch(patch: Partial<TabMixSettings>): void {
+    if (!this.activeTab) return;
+    const prev = this.activeTab.mix ?? {};
+    const next: TabMixSettings = {
+      ...prev,
+      ...patch,
+      trackVolumes: patch.trackVolumes ?? prev.trackVolumes,
+    };
+    const tabId = this.activeTab.id;
+    this.activeTab = { ...this.activeTab, mix: next };
+    this.pendingMixSave = { tabId, mix: next };
+
+    if (this.mixSaveTimer !== null) {
+      window.clearTimeout(this.mixSaveTimer);
+    }
+    this.mixSaveTimer = window.setTimeout(() => {
+      this.flushPendingMixSave();
+    }, 250);
+  }
+
+  private flushPendingMixSave(): void {
+    if (this.mixSaveTimer !== null) {
+      window.clearTimeout(this.mixSaveTimer);
+      this.mixSaveTimer = null;
+    }
+    const pending = this.pendingMixSave;
+    if (!pending) return;
+    this.pendingMixSave = null;
+    void updateTabMetadata(pending.tabId, { mix: pending.mix }).catch(() => {
+      // ignore IndexedDB persistence errors
+    });
+  }
+
   private handleMediaVolumeChange(volume: number): void {
     const applied = this.player?.setMediaVolume(volume) ?? volume;
     this.backingTrackState = { ...this.backingTrackState, mediaVolume: applied };
+    this.saveActiveTabMixPatch({ mediaVolume: applied });
   }
 
   private handleSynthesizerEnabledChange(enabled: boolean): void {
@@ -1310,6 +1379,7 @@ export class AppController {
   private handleSynthesizerVolumeChange(volume: number): void {
     const applied = this.player?.setSynthesizerVolume(volume) ?? volume;
     this.backingTrackState = { ...this.backingTrackState, synthesizerVolume: applied };
+    this.saveActiveTabMixPatch({ synthesizerVolume: applied });
   }
 
   private async handleBackingTrackOffsetChange(offsetMs: number): Promise<void> {
@@ -1362,6 +1432,30 @@ export class AppController {
     if (this.activeTab) {
       this.activeTab = { ...this.activeTab, title, artist, album, tracks, barCount };
     }
+
+    // Restore saved per-tab mix (track volumes, synthesizer volume, backing track volume)
+    const savedMix = this.activeTab?.mix;
+    if (savedMix) {
+      if (savedMix.mediaVolume !== undefined) {
+        player.setMediaVolume(savedMix.mediaVolume);
+      }
+      if (savedMix.synthesizerVolume !== undefined) {
+        player.setSynthesizerVolume(savedMix.synthesizerVolume);
+      }
+      if (savedMix.trackVolumes) {
+        for (const [key, vol] of Object.entries(savedMix.trackVolumes)) {
+          const idx = Number(key);
+          if (Number.isInteger(idx) && idx >= 0 && idx < tracks.length) {
+            player.getMixer().setTrackVolume(idx, vol);
+          }
+        }
+      }
+    }
+    this.backingTrackState = {
+      ...this.backingTrackState,
+      mediaVolume: player.getMediaVolume(),
+      synthesizerVolume: player.getSynthesizerVolume(),
+    };
 
     // Update UI synchronously before best-effort metadata persistence
     this.playerView.setScoreInfo(title, artist, tracks, 0);

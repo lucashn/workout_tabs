@@ -2,7 +2,15 @@ import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { idbGet, resetDbConnection } from './db';
 import { generateId, sha256Hex, sha256HexFallback } from './hash';
-import { getTabById, listAllTabMetadata, listRecentTabs, removeFromRecents, saveTab } from './tabRepository';
+import {
+  getTabById,
+  getTabMetadataById,
+  listAllTabMetadata,
+  listRecentTabs,
+  removeFromRecents,
+  saveTab,
+  updateTabMetadata,
+} from './tabRepository';
 import { deleteWorkout, listWorkouts, markWorkoutPracticed, saveWorkout } from './workoutRepository';
 import { exportBackup, importBackup } from './backup';
 
@@ -104,8 +112,37 @@ describe('storage layer', () => {
       title: 'Song',
       artist: 'Band',
       album: 'LP',
-      tracks: [{ index: 0, name: 'Lead', isPercussion: false, stringCount: 6 }],
+      tracks: [
+        { index: 0, name: 'Lead', isPercussion: false, stringCount: 6 },
+        { index: 1, name: 'Bass', isPercussion: false, stringCount: 4 },
+      ],
       barCount: 16,
+    });
+    await updateTabMetadata(tab.id, {
+      mix: {
+        trackVolumes: { 0: 0.35, 1: 0.8 },
+        mediaVolume: 0.75,
+        synthesizerVolume: 0.45,
+      },
+    });
+    // Re-saving the same tab preserves saved mix volumes
+    await saveTab({
+      fileName: 'song.gp5',
+      format: 'binary',
+      data,
+      title: 'Song',
+      artist: 'Band',
+      album: 'LP',
+      tracks: [
+        { index: 0, name: 'Lead', isPercussion: false, stringCount: 6 },
+        { index: 1, name: 'Bass', isPercussion: false, stringCount: 4 },
+      ],
+      barCount: 16,
+    });
+    expect((await getTabMetadataById(tab.id))?.mix).toEqual({
+      trackVolumes: { 0: 0.35, 1: 0.8 },
+      mediaVolume: 0.75,
+      synthesizerVolume: 0.45,
     });
     await saveWorkout({
       id: 'wk-exp',
@@ -143,6 +180,11 @@ describe('storage layer', () => {
 
     const restoredTab = await getTabById(tab.id);
     expect(restoredTab?.title).toBe('Song');
+    expect(restoredTab?.mix).toEqual({
+      trackVolumes: { 0: 0.35, 1: 0.8 },
+      mediaVolume: 0.75,
+      synthesizerVolume: 0.45,
+    });
     expect(new TextDecoder().decode(new Uint8Array(restoredTab!.data))).toBe(
       'sample-binary-gp5-content'
     );

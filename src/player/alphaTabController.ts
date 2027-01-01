@@ -314,6 +314,8 @@ export class AlphaTabController {
       this.backingTrackOffsetMs = 0;
       this.mediaEnabled = true;
       this.synthesizerEnabled = true;
+      this.mediaVolume = 1;
+      this.synthesizerVolume = 1;
       if (!this.embeddedBackingTrack) {
         this.unloadBackingTrackAudioElement();
       }
@@ -343,7 +345,7 @@ export class AlphaTabController {
 
     api.playerReady.on(() => {
       this.playerReady = true;
-      api.masterVolume = this.mixer.getMasterVolume();
+      this.mixer.reapplyToApi();
       api.mediaVolume = this.mediaVolume;
       api.synthesizerVolume = this.synthesizerVolume;
       this.syncMediaEnabledToApi();

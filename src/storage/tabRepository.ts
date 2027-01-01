@@ -85,6 +85,10 @@ export async function getTabById(id: string): Promise<TabRecord | undefined> {
   return { ...meta, data };
 }
 
+export async function getTabMetadataById(id: string): Promise<TabMetadata | undefined> {
+  return idbGet<TabMetadata>('tabs', id);
+}
+
 export async function listAllTabMetadata(): Promise<TabMetadata[]> {
   return idbGetAll<TabMetadata>('tabs');
 }
@@ -109,7 +113,7 @@ export async function touchTab(id: string): Promise<void> {
 export async function updateTabMetadata(
   id: string,
   meta: Partial<
-    Pick<TabMetadata, 'title' | 'artist' | 'album' | 'tracks' | 'barCount' | 'backingTrack'>
+    Pick<TabMetadata, 'title' | 'artist' | 'album' | 'tracks' | 'barCount' | 'backingTrack' | 'mix'>
   >
 ): Promise<void> {
   await patchTabMetadata(id, meta);
