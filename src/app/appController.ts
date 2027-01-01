@@ -1,6 +1,7 @@
 import type * as alphaTab from '@coderline/alphatab';
 import type {
   BackingTrackHandleRecord,
+  BackingTrackLinkMeta,
   BackingTrackState,
   DevicePreferences,
   PlaybackBarRange,
@@ -41,10 +42,10 @@ import {
   findAudioInLibraryFolders,
   getBackingTrackRef,
   getFileBaseName,
+  invalidateLibraryFolderCache,
   isAudioFileName,
   isBackupFileName,
   isSoundFontFileName,
-  isTabFileName,
   listLibraryFolders,
   pairTabsWithMp3,
   pickAudioWithFsPicker,
@@ -55,7 +56,6 @@ import {
   saveBackingTrackRef,
   supportsDirectoryPicker,
   supportsFileSystemAccess,
-  updateBackingTrackOffset,
   type PickedFileEntry,
 } from '../storage/backingTrackStore';
 import {
@@ -164,6 +164,8 @@ export class AppController {
   private detachDragDrop: (() => void) | null = null;
   private pendingMixSave: { tabId: string; mix: TabMixSettings } | null = null;
   private mixSaveTimer: number | null = null;
+  private readonly onExternalLaunch?: () => Promise<boolean> | boolean;
+  private isSuspended = false;
   private orientationLocked = false;
   private readonly handlePageHide = () => {
     this.flushPendingMixSave();
@@ -174,8 +176,12 @@ export class AppController {
     }
   };
 
-  constructor(rootEl: HTMLElement) {
+  constructor(
+    rootEl: HTMLElement,
+    options?: { onExternalLaunch?: () => Promise<boolean> | boolean }
+  ) {
     this.rootEl = rootEl;
+    this.onExternalLaunch = options?.onExternalLaunch;
     this.preferences = loadPreferences();
     this.applyThemeAttribute(this.preferences.theme);
     this.wakeLock = new WakeLockManager();
@@ -304,6 +310,13 @@ export class AppController {
     this.workoutEngine = new WorkoutEngine(adapter, {
       onStateChange: (state) => {
         this.playerView.setWorkoutState(state, this.player?.getBaseTempo() ?? 120);
+        if (state.status === 'playing' && state.isCountingIn) {
+          this.playerView.setPlaying(true);
+          void this.wakeLock.acquire();
+        } else if (state.status === 'paused' || state.status === 'completed' || state.status === 'idle') {
+          this.playerView.setPlaying(false);
+          void this.wakeLock.release();
+        }
       },
       onPracticed: (workoutId) => {
         void markWorkoutPracticed(workoutId).then((updated) => {
@@ -433,8 +446,10 @@ export class AppController {
     this.playerView.setZoom(this.preferences.zoom);
     this.playerView.setDefaultZoomTooltip(getDefaultPreferences().zoom);
     this.syncFretboardOptions();
-    this.detachDragDrop = bindGlobalDragAndDrop(this.dropOverlayEl, (entries) =>
-      void this.openPickedEntries(entries)
+    this.detachDragDrop = bindGlobalDragAndDrop(
+      this.dropOverlayEl,
+      (entries) => void this.openPickedEntries(entries),
+      () => !this.isSuspended
     );
     window.addEventListener('resize', this.handleOrientationChange);
     window.addEventListener('orientationchange', this.handleOrientationChange);
@@ -442,9 +457,11 @@ export class AppController {
 
     this.detachShortcuts = attachKeyboardShortcuts({
       isActive: () =>
+        !this.isSuspended &&
         this.activeView === 'player' &&
         !this.optionsDrawer.getIsOpen() &&
-        !this.loopWorkoutPanel.getIsOpen(),
+        !this.loopWorkoutPanel.getIsOpen() &&
+        !this.playerView.isSpeedPopoverVisible(),
       onPlayPause: () => this.handlePlayPause(),
       onRewind: () => this.handleRewind(),
       onPrevBar: () => this.navigateBar(-1),
@@ -468,20 +485,42 @@ export class AppController {
     }
 
     await this.refreshHomeData(true);
-    setupFileHandlingLaunchQueue((entries) => void this.openPickedEntries(entries));
+    setupFileHandlingLaunchQueue((entries) => {
+      void (async () => {
+        if (this.isSuspended) {
+          const resumed = this.onExternalLaunch ? await this.onExternalLaunch() : false;
+          if (!resumed || this.isSuspended) return;
+        }
+        await this.openPickedEntries(entries);
+      })();
+    });
+  }
+
+  private closePlayerOverlays(): void {
+    this.playerView.closeSpeedPopover();
+    this.optionsDrawer.close();
+    this.loopWorkoutPanel.close();
   }
 
   suspendToBackground(): void {
+    this.isSuspended = true;
     this.flushPendingMixSave();
     this.workoutEngine.exit();
     this.player?.stop();
     void this.wakeLock.release();
-    this.optionsDrawer.close();
-    this.loopWorkoutPanel.close();
+    this.closePlayerOverlays();
     this.aboutModal.close();
   }
 
   resumeFromBackground(): void {
+    this.isSuspended = false;
+    this.preferences = loadPreferences();
+    this.applyThemeAttribute(this.preferences.theme);
+    this.player?.setTheme(this.preferences.theme);
+    this.player?.setZoom(this.preferences.zoom);
+    this.player?.getMixer().setMasterVolume(this.preferences.masterVolume);
+    this.playerView.setZoom(this.preferences.zoom);
+    this.syncFretboardOptions();
     void this.refreshHomeData(true);
   }
 
@@ -566,6 +605,12 @@ export class AppController {
               this.playerView.setSoundFontStatus(true, this.customSoundFontName);
             },
             onPlayerStateChanged: (playing) => {
+              if (!playing) {
+                const ws = this.workoutEngine.getState();
+                if (ws.status === 'playing' && ws.isCountingIn) {
+                  return;
+                }
+              }
               this.playerView.setPlaying(playing);
               if (playing) {
                 void this.wakeLock.acquire();
@@ -655,6 +700,7 @@ export class AppController {
 
   private showHome(): void {
     this.flushPendingMixSave();
+    this.closePlayerOverlays();
     this.tabLoadSeq += 1;
     this.workoutEngine.exit();
     this.player?.stop();
@@ -704,6 +750,22 @@ export class AppController {
     this.tabFileInput.click();
   }
 
+  private async persistBackingTrackLink(
+    tabId: string,
+    ref: BackingTrackHandleRecord
+  ): Promise<BackingTrackLinkMeta> {
+    const meta: BackingTrackLinkMeta = {
+      fileName: ref.fileName,
+      offsetMs: ref.offsetMs,
+    };
+    await saveBackingTrackRef(ref);
+    await updateTabMetadata(tabId, { backingTrack: meta });
+    if (this.activeTab?.id === tabId) {
+      this.activeTab = { ...this.activeTab, backingTrack: meta };
+    }
+    return meta;
+  }
+
   private async persistTabWithOptionalAudio(
     tab: PickedFileEntry,
     audio: PickedFileEntry | undefined,
@@ -730,17 +792,14 @@ export class AppController {
       const existingRef = await getBackingTrackRef(saved.id);
       const offsetMs =
         existingRef && existingRef.fileName === audio.file.name ? existingRef.offsetMs : 0;
-      await saveBackingTrackRef({
+      const meta = await this.persistBackingTrackLink(saved.id, {
         tabId: saved.id,
         fileName: audio.file.name,
         handle: audio.handle,
         offsetMs,
         updatedAt: Date.now(),
       });
-      await updateTabMetadata(saved.id, {
-        backingTrack: { fileName: audio.file.name, offsetMs },
-      });
-      saved = { ...saved, backingTrack: { fileName: audio.file.name, offsetMs } };
+      saved = { ...saved, backingTrack: meta };
       pairedAudio = true;
     } else if (!saved.backingTrack) {
       const autoFound = await findAudioInLibraryFolders(
@@ -748,17 +807,14 @@ export class AppController {
         false
       );
       if (autoFound) {
-        await saveBackingTrackRef({
+        const meta = await this.persistBackingTrackLink(saved.id, {
           tabId: saved.id,
           fileName: autoFound.fileName,
           handle: autoFound.handle,
           offsetMs: 0,
           updatedAt: Date.now(),
         });
-        await updateTabMetadata(saved.id, {
-          backingTrack: { fileName: autoFound.fileName, offsetMs: 0 },
-        });
-        saved = { ...saved, backingTrack: { fileName: autoFound.fileName, offsetMs: 0 } };
+        saved = { ...saved, backingTrack: meta };
         pairedAudio = true;
       }
     }
@@ -791,6 +847,9 @@ export class AppController {
 
     let player: AlphaTabController;
     try {
+      if (!this.player) {
+        showToast('Preparando reprodutor…', 'default', 2000);
+      }
       player = await this.ensurePlayer();
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -882,14 +941,6 @@ export class AppController {
   }
 
   async openExternalFile(file: File): Promise<void> {
-    if (!isTabFileName(file.name)) {
-      showToast(
-        `Extensão não suportada: "${file.name}". Formatos aceitos: ${TAB_EXTENSIONS.join(', ')}.`,
-        'error',
-        5500
-      );
-      return;
-    }
     await this.openPickedEntries([{ file }]);
   }
 
@@ -958,6 +1009,7 @@ export class AppController {
   ): Promise<boolean> {
     const seq = ++this.tabLoadSeq;
     this.flushPendingMixSave();
+    this.closePlayerOverlays();
     this.workoutEngine.exit();
     this.activeTab = record;
     this.activeBackingTrackRef = null;
@@ -1045,7 +1097,7 @@ export class AppController {
     }
 
     // Auto-discover `<baseName>.mp3` in linked library folders when tab is opened
-    if (!ref && !player.isEmbeddedBackingTrackActive()) {
+    if (!ref && !record.isBuiltIn && !player.isEmbeddedBackingTrackActive()) {
       const found = await findAudioInLibraryFolders(
         [`${getFileBaseName(record.fileName)}.mp3`],
         false
@@ -1059,16 +1111,7 @@ export class AppController {
           offsetMs: 0,
           updatedAt: Date.now(),
         };
-        await saveBackingTrackRef(ref);
-        await updateTabMetadata(record.id, {
-          backingTrack: { fileName: found.fileName, offsetMs: 0 },
-        });
-        if (this.activeTab?.id === record.id) {
-          this.activeTab = {
-            ...this.activeTab,
-            backingTrack: { fileName: found.fileName, offsetMs: 0 },
-          };
-        }
+        await this.persistBackingTrackLink(record.id, ref);
       }
     }
 
@@ -1138,6 +1181,7 @@ export class AppController {
         await this.loadBackingTrackFileIntoPlayer(file, updatedRef, seq);
         return;
       } catch {
+        invalidateLibraryFolderCache();
         // fall through to needs-reselect
       }
     }
@@ -1155,9 +1199,9 @@ export class AppController {
     file: File,
     ref: BackingTrackHandleRecord,
     seq: number
-  ): Promise<void> {
+  ): Promise<boolean> {
     const player = this.player;
-    if (!player) return;
+    if (!player) return false;
 
     this.syncBackingTrackControlsFromPlayer({
       status: 'loading',
@@ -1168,7 +1212,7 @@ export class AppController {
 
     try {
       const buffer = await readFileAsArrayBuffer(file);
-      if (seq !== this.tabLoadSeq || this.activeView !== 'player') return;
+      if (seq !== this.tabLoadSeq || this.activeView !== 'player') return false;
       player.setExternalBackingTrack(new Uint8Array(buffer), ref.offsetMs);
       this.syncBackingTrackControlsFromPlayer({
         status: 'loaded',
@@ -1177,8 +1221,9 @@ export class AppController {
         offsetMs: player.getBackingTrackOffsetMs(),
         errorMessage: undefined,
       });
+      return true;
     } catch (err) {
-      if (seq !== this.tabLoadSeq) return;
+      if (seq !== this.tabLoadSeq) return false;
       const msg = err instanceof Error ? err.message : String(err);
       this.syncBackingTrackControlsFromPlayer({
         status: 'error',
@@ -1187,6 +1232,7 @@ export class AppController {
         errorMessage: msg,
       });
       showToast(`Erro ao carregar backing track "${ref.fileName}": ${msg}`, 'error', 5000);
+      return false;
     }
   }
 
@@ -1215,18 +1261,12 @@ export class AppController {
       updatedAt: Date.now(),
     };
 
+    const ok = await this.loadBackingTrackFileIntoPlayer(entry.file, ref, seq);
+    if (!ok || seq !== this.tabLoadSeq) return;
+
     this.sessionAudioFiles.set(tabId, entry.file);
     this.activeBackingTrackRef = ref;
-    await saveBackingTrackRef(ref);
-    await updateTabMetadata(tabId, {
-      backingTrack: { fileName: entry.file.name, offsetMs: prevOffset },
-    });
-    this.activeTab = {
-      ...this.activeTab,
-      backingTrack: { fileName: entry.file.name, offsetMs: prevOffset },
-    };
-
-    await this.loadBackingTrackFileIntoPlayer(entry.file, ref, seq);
+    await this.persistBackingTrackLink(tabId, ref);
     showToast(`Backing track "${entry.file.name}" carregado!`, 'success');
   }
 
@@ -1253,9 +1293,11 @@ export class AppController {
       if (granted) {
         try {
           const file = await ref.handle.getFile();
-          this.sessionAudioFiles.set(this.activeTab.id, file);
-          await this.loadBackingTrackFileIntoPlayer(file, ref, seq);
-          showToast(`Backing track "${ref.fileName}" reconectado!`, 'success');
+          const ok = await this.loadBackingTrackFileIntoPlayer(file, ref, seq);
+          if (ok) {
+            this.sessionAudioFiles.set(this.activeTab.id, file);
+            showToast(`Backing track "${ref.fileName}" reconectado!`, 'success');
+          }
           return;
         } catch {
           // File moved or missing; try folder search below
@@ -1277,13 +1319,16 @@ export class AppController {
             handle: found.handle,
             updatedAt: Date.now(),
           };
-          this.activeBackingTrackRef = updatedRef;
-          this.sessionAudioFiles.set(this.activeTab.id, file);
-          await saveBackingTrackRef(updatedRef);
-          await this.loadBackingTrackFileIntoPlayer(file, updatedRef, seq);
-          showToast(`Backing track "${found.fileName}" reconectado!`, 'success');
+          const ok = await this.loadBackingTrackFileIntoPlayer(file, updatedRef, seq);
+          if (ok) {
+            this.activeBackingTrackRef = updatedRef;
+            this.sessionAudioFiles.set(this.activeTab.id, file);
+            await this.persistBackingTrackLink(this.activeTab.id, updatedRef);
+            showToast(`Backing track "${found.fileName}" reconectado!`, 'success');
+          }
           return;
         } catch {
+          invalidateLibraryFolderCache();
           // Fall through to manual picker
         }
       }
@@ -1391,15 +1436,9 @@ export class AppController {
       this.activeBackingTrackRef = {
         ...this.activeBackingTrackRef,
         offsetMs: applied,
+        updatedAt: Date.now(),
       };
-      await updateBackingTrackOffset(this.activeTab.id, applied);
-      await updateTabMetadata(this.activeTab.id, {
-        backingTrack: { fileName: this.activeBackingTrackRef.fileName, offsetMs: applied },
-      });
-      this.activeTab = {
-        ...this.activeTab,
-        backingTrack: { fileName: this.activeBackingTrackRef.fileName, offsetMs: applied },
-      };
+      await this.persistBackingTrackLink(this.activeTab.id, this.activeBackingTrackRef);
     }
   }
 
@@ -1422,15 +1461,23 @@ export class AppController {
     const player = this.player;
     if (!player) return;
 
+    const prevTab = this.activeTab;
     const tracks = summarizeTracks(score);
     const barCount = score.masterBars.length;
-    const title = score.title || this.activeTab?.title || 'Sem título';
-    const artist = score.artist || this.activeTab?.artist || '';
-    const album = score.album || this.activeTab?.album || '';
-    const tabId = this.activeTab?.id;
+    const title = score.title || prevTab?.title || 'Sem título';
+    const artist = score.artist || prevTab?.artist || '';
+    const album = score.album || prevTab?.album || '';
+    const tabId = prevTab?.id;
+    const metaChanged =
+      !prevTab ||
+      prevTab.title !== title ||
+      prevTab.artist !== artist ||
+      prevTab.album !== album ||
+      prevTab.barCount !== barCount ||
+      prevTab.tracks.length !== tracks.length;
 
-    if (this.activeTab) {
-      this.activeTab = { ...this.activeTab, title, artist, album, tracks, barCount };
+    if (prevTab) {
+      this.activeTab = { ...prevTab, title, artist, album, tracks, barCount };
     }
 
     // Restore saved per-tab mix (track volumes, synthesizer volume, backing track volume)
@@ -1464,7 +1511,7 @@ export class AppController {
     this.playerView.setMetronome(player.getMixer().isMetronomeEnabled());
     this.syncFretboardToTrack();
 
-    if (tabId) {
+    if (tabId && metaChanged) {
       void updateTabMetadata(tabId, { title, artist, album, tracks, barCount }).catch(() => {
         // ignore metadata persistence error in private mode / quota limits
       });
@@ -1548,11 +1595,18 @@ export class AppController {
     this.goToBar(this.selectedRange ? this.selectedRange.startBar : 1);
   }
 
+  private exitCompletedWorkoutIfNeeded(): void {
+    if (this.workoutEngine.getState().status === 'completed') {
+      this.workoutEngine.exit();
+    }
+  }
+
   private navigateBar(delta: number): void {
     if (this.isWorkoutActive()) {
       showToast('Saia do workout para navegar livremente pelos compassos.', 'accent');
       return;
     }
+    this.exitCompletedWorkoutIfNeeded();
     this.goToBar(this.currentBar + delta);
   }
 
@@ -1575,6 +1629,7 @@ export class AppController {
       showToast('Saia do workout ou use −/+ Degrau para alterar a velocidade.', 'accent');
       return;
     }
+    this.exitCompletedWorkoutIfNeeded();
     const currentPercent = Math.round((this.player?.getPlaybackSpeed() ?? 1) * 100);
     const nextPercent = stepSpeedPercent(currentPercent, direction);
     this.setSpeedPercent(nextPercent);
@@ -1585,6 +1640,7 @@ export class AppController {
       showToast('Saia do workout ou use −/+ Degrau para alterar a velocidade.', 'accent');
       return;
     }
+    this.exitCompletedWorkoutIfNeeded();
     const clamped = clampSpeedPercent(percent);
     const ratio = clamped / 100;
     this.player?.setPlaybackSpeed(ratio);
@@ -1596,6 +1652,7 @@ export class AppController {
       showToast('O loop é controlado pelo workout ativo.', 'accent');
       return;
     }
+    this.exitCompletedWorkoutIfNeeded();
     if (!this.player) return;
     const next = !this.player.getIsLooping();
     this.player.setLooping(next);

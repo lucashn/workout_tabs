@@ -66,19 +66,20 @@ async function extractDroppedEntries(dataTransfer: DataTransfer): Promise<Picked
 
 export function bindGlobalDragAndDrop(
   overlayEl: HTMLElement,
-  onFiles: (entries: PickedFileEntry[]) => void
+  onFiles: (entries: PickedFileEntry[]) => void,
+  isEnabled: () => boolean = () => true
 ): () => void {
   let dragCounter = 0;
 
   const onDragEnter = (e: DragEvent) => {
-    if (!e.dataTransfer?.types.includes('Files')) return;
+    if (!isEnabled() || !e.dataTransfer?.types.includes('Files')) return;
     e.preventDefault();
     dragCounter += 1;
     overlayEl.classList.remove('hidden');
   };
 
   const onDragOver = (e: DragEvent) => {
-    if (!e.dataTransfer?.types.includes('Files')) return;
+    if (!isEnabled() || !e.dataTransfer?.types.includes('Files')) return;
     e.preventDefault();
   };
 
@@ -90,12 +91,12 @@ export function bindGlobalDragAndDrop(
   };
 
   const onDrop = (e: DragEvent) => {
-    e.preventDefault();
     dragCounter = 0;
     overlayEl.classList.add('hidden');
-    if (!e.dataTransfer) return;
+    if (!isEnabled() || !e.dataTransfer) return;
+    e.preventDefault();
     void extractDroppedEntries(e.dataTransfer).then((entries) => {
-      if (entries.length > 0) onFiles(entries);
+      if (entries.length > 0 && isEnabled()) onFiles(entries);
     });
   };
 

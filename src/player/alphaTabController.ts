@@ -623,8 +623,12 @@ export class AlphaTabController {
     this.applyTransposeToApi();
   }
 
+  private clampStepVolume(volume: number): number {
+    return Math.round(Math.max(0, Math.min(1, volume)) * 20) / 20;
+  }
+
   setMediaVolume(volume: number): number {
-    const clamped = Math.round(Math.max(0, Math.min(1, volume)) * 20) / 20;
+    const clamped = this.clampStepVolume(volume);
     this.mediaVolume = clamped;
     if (this.api) {
       this.api.mediaVolume = clamped;
@@ -640,7 +644,7 @@ export class AlphaTabController {
   }
 
   setSynthesizerVolume(volume: number): number {
-    const clamped = Math.round(Math.max(0, Math.min(1, volume)) * 20) / 20;
+    const clamped = this.clampStepVolume(volume);
     this.synthesizerVolume = clamped;
     if (this.api) {
       this.api.synthesizerVolume = clamped;

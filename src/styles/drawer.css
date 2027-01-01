@@ -1,8 +1,7 @@
 .overlay-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.52);
-  backdrop-filter: blur(2px);
+  background: rgba(0, 0, 0, 0.58);
   z-index: 1000;
   display: flex;
   justify-content: flex-end;

@@ -300,17 +300,11 @@ export class LoopWorkoutPanel {
       return;
     }
 
-    if (d.toggle === 'metronome') {
-      this.draft.metronomeEnabled = !this.draft.metronomeEnabled;
-      btn.classList.toggle('is-on', this.draft.metronomeEnabled);
-      btn.setAttribute('aria-pressed', String(this.draft.metronomeEnabled));
-      return;
-    }
-
-    if (d.toggle === 'muteTrack') {
-      this.draft.muteSelectedTrack = !this.draft.muteSelectedTrack;
-      btn.classList.toggle('is-on', this.draft.muteSelectedTrack);
-      btn.setAttribute('aria-pressed', String(this.draft.muteSelectedTrack));
+    if (d.toggle === 'metronome' || d.toggle === 'muteTrack') {
+      const key = d.toggle === 'metronome' ? 'metronomeEnabled' : 'muteSelectedTrack';
+      this.draft[key] = !this.draft[key];
+      btn.classList.toggle('is-on', this.draft[key]);
+      btn.setAttribute('aria-pressed', String(this.draft[key]));
       return;
     }
 

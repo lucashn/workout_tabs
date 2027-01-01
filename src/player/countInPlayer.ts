@@ -15,41 +15,55 @@ export class WebAudioCountInPlayer {
     const totalMs = Math.round(beats * beatSec * 1000);
 
     let cancelled = false;
-    const ctx = this.ensureContext();
+    let timer: number | null = null;
     const oscillators: OscillatorNode[] = [];
+    const ctx = this.ensureContext();
 
-    if (ctx) {
-      if (ctx.state === 'suspended') {
-        void ctx.resume().catch(() => {});
-      }
-      const startAt = ctx.currentTime + 0.03;
-      for (let i = 0; i < beats; i++) {
-        const t = startAt + i * beatSec;
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(i === 0 ? 1200 : 880, t);
-        gain.gain.setValueAtTime(0.0001, t);
-        gain.gain.exponentialRampToValueAtTime(i === 0 ? 0.35 : 0.22, t + 0.005);
-        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.065);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(t);
-        osc.stop(t + 0.07);
-        oscillators.push(osc);
-      }
-    }
-
-    const timer = window.setTimeout(() => {
+    const scheduleClicksAndTimer = () => {
       if (cancelled) return;
-      this.cancelCurrent = null;
-      onComplete();
-    }, totalMs + 30);
+      if (ctx) {
+        const startAt = ctx.currentTime + 0.03;
+        for (let i = 0; i < beats; i++) {
+          const t = startAt + i * beatSec;
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(i === 0 ? 1200 : 880, t);
+          gain.gain.setValueAtTime(0.0001, t);
+          gain.gain.exponentialRampToValueAtTime(i === 0 ? 0.35 : 0.22, t + 0.005);
+          gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.065);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(t);
+          osc.stop(t + 0.07);
+          oscillators.push(osc);
+        }
+      }
+
+      timer = window.setTimeout(() => {
+        timer = null;
+        if (cancelled) return;
+        this.cancelCurrent = null;
+        onComplete();
+      }, totalMs + 30);
+    };
+
+    if (ctx && ctx.state === 'suspended') {
+      void ctx
+        .resume()
+        .catch(() => {})
+        .finally(scheduleClicksAndTimer);
+    } else {
+      scheduleClicksAndTimer();
+    }
 
     const cancel = () => {
       if (cancelled) return;
       cancelled = true;
-      window.clearTimeout(timer);
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
       for (const osc of oscillators) {
         try {
           osc.stop();

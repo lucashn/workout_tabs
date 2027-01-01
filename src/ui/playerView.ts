@@ -321,6 +321,19 @@ export class PlayerView {
     this.fretboard.destroy();
   }
 
+  isSpeedPopoverVisible(): boolean {
+    return this.isSpeedPopoverOpen;
+  }
+
+  closeSpeedPopover(): void {
+    if (!this.isSpeedPopoverOpen) return;
+    this.isSpeedPopoverOpen = false;
+    this.speedPopoverEl.classList.add('hidden');
+    this.speedValueEl.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('pointerdown', this.handleDocumentPointerDown);
+    document.removeEventListener('keydown', this.handleDocumentKeyDown);
+  }
+
   setLoading(loading: boolean, message = 'Carregando tablatura...'): void {
     this.loadingTextEl.textContent = message;
     this.loadingOverlayEl.classList.toggle('hidden', !loading);
@@ -497,15 +510,6 @@ export class PlayerView {
     document.addEventListener('keydown', this.handleDocumentKeyDown);
     this.speedInputEl.focus();
     this.speedInputEl.select();
-  }
-
-  private closeSpeedPopover(): void {
-    if (!this.isSpeedPopoverOpen) return;
-    this.isSpeedPopoverOpen = false;
-    this.speedPopoverEl.classList.add('hidden');
-    this.speedValueEl.setAttribute('aria-expanded', 'false');
-    document.removeEventListener('pointerdown', this.handleDocumentPointerDown);
-    document.removeEventListener('keydown', this.handleDocumentKeyDown);
   }
 
   private bindEvents(): void {

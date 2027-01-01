@@ -64,7 +64,9 @@ const guard = new SingleInstanceGuard({
   onBecomeActive: () => {
     overlay.classList.add('hidden');
     if (!app) {
-      app = new AppController(root);
+      app = new AppController(root, {
+        onExternalLaunch: () => guard.takeover(),
+      });
       void app.bootstrap();
     } else {
       app.resumeFromBackground();

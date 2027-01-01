@@ -143,6 +143,12 @@ export async function deleteBackingTrackRef(tabId: string): Promise<void> {
   await idbDelete('backingTracks', tabId);
 }
 
+const folderIndexCache = new Map<string, Map<string, FileSystemFileHandle>>();
+
+export function invalidateLibraryFolderCache(): void {
+  folderIndexCache.clear();
+}
+
 export async function listLibraryFolders(): Promise<LibraryFolderRecord[]> {
   const items = await idbGetAll<LibraryFolderRecord>('libraryFolders');
   return items.sort((a, b) => a.addedAt - b.addedAt);
@@ -169,11 +175,13 @@ export async function saveLibraryFolder(
     addedAt: Date.now(),
   };
   await idbPut('libraryFolders', record);
+  invalidateLibraryFolderCache();
   return record;
 }
 
 export async function deleteLibraryFolder(id: string): Promise<void> {
   await idbDelete('libraryFolders', id);
+  folderIndexCache.delete(id);
 }
 
 export async function queryHandlePermission(
@@ -198,14 +206,14 @@ export async function requestHandlePermission(handle: FileSystemHandle): Promise
   }
 }
 
-async function searchDirectoryForFile(
+async function indexAudioFilesInDirectory(
   dir: FileSystemDirectoryHandle,
-  targetLowerNames: Set<string>,
+  index: Map<string, FileSystemFileHandle>,
   maxDepth = 6,
   budget = { remaining: 2500 }
-): Promise<FileSystemFileHandle | null> {
-  if (maxDepth < 0 || budget.remaining <= 0) return null;
-  if (typeof dir.values !== 'function') return null;
+): Promise<void> {
+  if (maxDepth < 0 || budget.remaining <= 0) return;
+  if (typeof dir.values !== 'function') return;
 
   const subdirs: FileSystemDirectoryHandle[] = [];
   try {
@@ -214,27 +222,27 @@ async function searchDirectoryForFile(
       if (budget.remaining <= 0) break;
 
       if (entry.kind === 'file') {
-        if (targetLowerNames.has(entry.name.toLowerCase())) {
-          return entry as FileSystemFileHandle;
+        const lower = entry.name.toLowerCase();
+        if (isAudioFileName(lower) && !index.has(lower)) {
+          index.set(lower, entry as FileSystemFileHandle);
         }
       } else if (entry.kind === 'directory' && maxDepth > 0) {
         subdirs.push(entry as FileSystemDirectoryHandle);
       }
     }
   } catch {
-    return null;
+    return;
   }
 
   for (const sub of subdirs) {
-    const found = await searchDirectoryForFile(sub, targetLowerNames, maxDepth - 1, budget);
-    if (found) return found;
+    await indexAudioFilesInDirectory(sub, index, maxDepth - 1, budget);
+    if (budget.remaining <= 0) break;
   }
-  return null;
 }
 
 /**
  * Searches linked library folders (Desktop Chromium) for `<baseName>.mp3`
- * or an exact target audio file name (case-insensitive, recursive).
+ * or an exact target audio file name (case-insensitive, recursive, session-cached).
  */
 export async function findAudioInLibraryFolders(
   targetNames: string[],
@@ -244,8 +252,8 @@ export async function findAudioInLibraryFolders(
   const folders = await listLibraryFolders();
   if (folders.length === 0) return null;
 
-  const normalizedTargets = new Set(targetNames.map((n) => n.trim().toLowerCase()).filter(Boolean));
-  if (normalizedTargets.size === 0) return null;
+  const normalizedTargets = targetNames.map((n) => n.trim().toLowerCase()).filter(Boolean);
+  if (normalizedTargets.length === 0) return null;
 
   for (const folder of folders) {
     const perm = await queryHandlePermission(folder.handle);
@@ -255,70 +263,60 @@ export async function findAudioInLibraryFolders(
       if (!granted) continue;
     }
 
-    const found = await searchDirectoryForFile(folder.handle, normalizedTargets);
-    if (found) {
-      return { fileName: found.name, handle: found };
+    let index = folderIndexCache.get(folder.id);
+    if (!index) {
+      index = new Map<string, FileSystemFileHandle>();
+      await indexAudioFilesInDirectory(folder.handle, index);
+      folderIndexCache.set(folder.id, index);
+    }
+
+    for (const target of normalizedTargets) {
+      const found = index.get(target);
+      if (found) {
+        return { fileName: found.name, handle: found };
+      }
     }
   }
   return null;
 }
 
-export async function pickTabsWithFsPicker(): Promise<PickedFileEntry[] | null> {
+async function openFsFilePicker(
+  multiple: boolean,
+  description: string,
+  accept: Record<string, string[]>
+): Promise<PickedFileEntry[] | 'cancelled' | null> {
   if (!supportsFileSystemAccess()) return null;
   const win = window as unknown as WindowWithFsAccess;
   try {
     const handles = await win.showOpenFilePicker!({
-      multiple: true,
+      multiple,
       excludeAcceptAllOption: true,
-      types: [
-        {
-          description: 'Tablaturas e Backing Tracks (.mp3)',
-          accept: {
-            'application/octet-stream': [...TAB_EXTENSIONS],
-            'audio/mpeg': ['.mp3'],
-          },
-        },
-      ],
+      types: [{ description, accept }],
     });
     const results: PickedFileEntry[] = [];
     for (const handle of handles) {
-      const file = await handle.getFile();
-      results.push({ file, handle });
+      results.push({ file: await handle.getFile(), handle });
     }
     return results;
   } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') {
-      return [];
-    }
-    return null;
+    return err instanceof DOMException && err.name === 'AbortError' ? 'cancelled' : null;
   }
 }
 
+export async function pickTabsWithFsPicker(): Promise<PickedFileEntry[] | null> {
+  const picked = await openFsFilePicker(true, 'Tablaturas e Backing Tracks (.mp3)', {
+    'application/octet-stream': [...TAB_EXTENSIONS],
+    'audio/mpeg': ['.mp3'],
+  });
+  return picked === 'cancelled' ? [] : picked;
+}
+
 export async function pickAudioWithFsPicker(): Promise<PickedFileEntry | 'cancelled' | null> {
-  if (!supportsFileSystemAccess()) return null;
-  const win = window as unknown as WindowWithFsAccess;
-  try {
-    const [handle] = await win.showOpenFilePicker!({
-      multiple: false,
-      excludeAcceptAllOption: true,
-      types: [
-        {
-          description: 'Arquivos de áudio (Backing Track)',
-          accept: {
-            'audio/*': [...AUDIO_EXTENSIONS],
-          },
-        },
-      ],
-    });
-    if (!handle) return 'cancelled';
-    const file = await handle.getFile();
-    return { file, handle };
-  } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') {
-      return 'cancelled';
-    }
-    return null;
-  }
+  const picked = await openFsFilePicker(false, 'Arquivos de áudio (Backing Track)', {
+    'audio/*': [...AUDIO_EXTENSIONS],
+  });
+  if (picked === null || picked === 'cancelled') return picked;
+  return picked[0] ?? 'cancelled';
 }
 
 export async function pickLibraryFolderWithPicker(): Promise<LibraryFolderRecord | null> {
