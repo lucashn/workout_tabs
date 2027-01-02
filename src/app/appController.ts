@@ -188,10 +188,11 @@ export class AppController {
     this.countInPlayer = new WebAudioCountInPlayer();
 
     // Hidden file pickers
-    // Include application/octet-stream for Google Drive / Files without using "*/*"
-    // (which makes Android prompt for camera/microphone permissions).
+    // Use application/* + text/plain + text/xml so Android DocumentsUI / Google Drive
+    // enables ZIP-backed (.gp, .mxl), binary (.gp3-.gpx, .cap), XML and AlphaTex (.tex) files
+    // without using "*/*" or "image/*|video/*|audio/*" (which trigger camera/mic prompts).
     this.tabFileInput = this.createHiddenFileInput(
-      '.gp,.gp3,.gp4,.gp5,.gpx,.gtp,.xml,.musicxml,.mxl,.cap,.tex,.mp3,audio/mpeg,application/octet-stream',
+      '.gp,.gp3,.gp4,.gp5,.gpx,.gtp,.xml,.musicxml,.mxl,.cap,.tex,.mp3,audio/mpeg,application/*,text/plain,text/xml',
       (files) => void this.openPickedEntries(files.map((file) => ({ file }))),
       true
     );
@@ -201,7 +202,7 @@ export class AppController {
         if (files[0]) void this.attachAudioToActiveTab({ file: files[0] });
       }
     );
-    this.sfFileInput = this.createHiddenFileInput('.sf2,.sf3', (files) => {
+    this.sfFileInput = this.createHiddenFileInput('.sf2,.sf3,application/octet-stream', (files) => {
       if (files[0]) void this.handleImportSoundFont(files[0]);
     });
     this.backupFileInput = this.createHiddenFileInput('.json,application/json', (files) => {
