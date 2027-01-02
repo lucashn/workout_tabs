@@ -30,6 +30,20 @@ export function isPhoneDevice(): boolean {
   );
 }
 
+export function isAndroidBrowser(): boolean {
+  if (typeof navigator === 'undefined' || typeof window === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  if (/Android/i.test(ua)) return true;
+  const uaData = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData;
+  if (uaData?.platform && /Android/i.test(uaData.platform)) return true;
+  // Android tablets often run Chrome in "Desktop site" mode (Linux UA + coarse touch pointer)
+  const isLinuxChrome = /Linux/i.test(ua) && /Chrome/i.test(ua);
+  const isTouch =
+    navigator.maxTouchPoints > 0 &&
+    (window.matchMedia?.('(pointer: coarse)').matches ?? false);
+  return isLinuxChrome && isTouch;
+}
+
 export function isLandscapeOrientation(): boolean {
   if (typeof window === 'undefined') return true;
   return window.innerWidth >= window.innerHeight;

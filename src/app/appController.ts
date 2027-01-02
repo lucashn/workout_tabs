@@ -66,6 +66,7 @@ import {
 } from '../storage/preferences';
 import {
   hasShownLandscapeHint,
+  isAndroidBrowser,
   isLandscapeOrientation,
   isPhoneDevice,
   markLandscapeHintShown,
@@ -188,35 +189,15 @@ export class AppController {
     this.countInPlayer = new WebAudioCountInPlayer();
 
     // Hidden file pickers
-    // Android DocumentsUI / Google Drive often ignores wildcards like "application/*" and
-    // checks explicit MIME strings (e.g. ".gp" is a ZIP archive -> "application/zip",
-    // ".gp5" -> "application/octet-stream", ".gp" in mime.types -> "application/x-gnuplot").
-    // Keep "*/*", "image/*", "video/*", and "audio/*" out so Android never prompts for camera/mic.
-    const tabAccept = [
-      '.gp,.gp3,.gp4,.gp5,.gpx,.gtp,.xml,.musicxml,.mxl,.cap,.tex,.mp3',
-      'application/octet-stream',
-      'binary/octet-stream',
-      'application/zip',
-      'application/x-zip-compressed',
-      'application/x-zip',
-      'application/x-guitar-pro',
-      'application/vnd.guitarpro',
-      'application/vnd.guitar-pro',
-      'application/gp',
-      'application/x-gp',
-      'application/gpx+xml',
-      'application/x-gnuplot',
-      'application/xml',
-      'text/xml',
-      'application/vnd.recordare.musicxml',
-      'application/vnd.recordare.musicxml+xml',
-      'text/plain',
-      'text/x-tex',
-      'application/x-tex',
-      'audio/mpeg',
-      'application/*',
-      'text/*',
-    ].join(',');
+    // On Android Chrome, a single unregistered extension (".workouttab") keeps
+    // SelectFileDialog.noSpecificType() === false (preventing Camera/Microphone intents
+    // and permission prompts) while resolving to an empty MIME list so DocumentsUI /
+    // Google Drive enables ALL files (including .gp, .gp5, .gpx, .mp3, etc.);
+    // openPickedEntries() then enforces exact extension validation in JS.
+    const androidBrowser = isAndroidBrowser();
+    const tabAccept = androidBrowser
+      ? '.workouttab'
+      : '.gp,.gp3,.gp4,.gp5,.gpx,.gtp,.xml,.musicxml,.mxl,.cap,.tex,.mp3,audio/mpeg,application/octet-stream,application/zip';
     this.tabFileInput = this.createHiddenFileInput(
       tabAccept,
       (files) => void this.openPickedEntries(files.map((file) => ({ file }))),
@@ -228,9 +209,12 @@ export class AppController {
         if (files[0]) void this.attachAudioToActiveTab({ file: files[0] });
       }
     );
-    this.sfFileInput = this.createHiddenFileInput('.sf2,.sf3,application/octet-stream', (files) => {
-      if (files[0]) void this.handleImportSoundFont(files[0]);
-    });
+    this.sfFileInput = this.createHiddenFileInput(
+      androidBrowser ? '.workout-sf' : '.sf2,.sf3',
+      (files) => {
+        if (files[0]) void this.handleImportSoundFont(files[0]);
+      }
+    );
     this.backupFileInput = this.createHiddenFileInput('.json,application/json', (files) => {
       if (files[0]) void this.handleImportBackupFile(files[0]);
     });
