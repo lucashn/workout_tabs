@@ -66,7 +66,6 @@ import {
 } from '../storage/preferences';
 import {
   hasShownLandscapeHint,
-  isAndroidBrowser,
   isLandscapeOrientation,
   isPhoneDevice,
   markLandscapeHintShown,
@@ -189,16 +188,12 @@ export class AppController {
     this.countInPlayer = new WebAudioCountInPlayer();
 
     // Hidden file pickers
-    // On Android Chrome, any non-empty `accept` causes SelectFileDialog to send
-    // Intent.EXTRA_MIME_TYPES (and maps unknown extensions to application/octet-stream),
-    // which greys out .gp files on tablets. Omit `accept` on Android so all files can
-    // be selected and rely on our strict JS extension validation in openPickedEntries().
-    const androidBrowser = isAndroidBrowser();
-    const tabAccept = androidBrowser
-      ? ''
-      : '.gp,.gp3,.gp4,.gp5,.gpx,.gtp,.xml,.musicxml,.mxl,.cap,.tex,.mp3,audio/mpeg,application/octet-stream,application/zip';
+    // Desktop Chromium uses showOpenFilePicker (with exact extensions). For the <input>
+    // fallback (Android, iPadOS, Firefox, Safari), omit `accept` on tabs/soundfonts so
+    // cloud providers like Google Drive never grey out `.gp` or `.sf2`/`.sf3` due to
+    // upload-time MIME mismatches; strict extension validation runs in JS afterwards.
     this.tabFileInput = this.createHiddenFileInput(
-      tabAccept,
+      '',
       (files) => void this.openPickedEntries(files.map((file) => ({ file }))),
       true
     );
@@ -208,12 +203,9 @@ export class AppController {
         if (files[0]) void this.attachAudioToActiveTab({ file: files[0] });
       }
     );
-    this.sfFileInput = this.createHiddenFileInput(
-      androidBrowser ? '' : '.sf2,.sf3',
-      (files) => {
-        if (files[0]) void this.handleImportSoundFont(files[0]);
-      }
-    );
+    this.sfFileInput = this.createHiddenFileInput('', (files) => {
+      if (files[0]) void this.handleImportSoundFont(files[0]);
+    });
     this.backupFileInput = this.createHiddenFileInput('.json,application/json', (files) => {
       if (files[0]) void this.handleImportBackupFile(files[0]);
     });
