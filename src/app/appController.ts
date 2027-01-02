@@ -188,11 +188,37 @@ export class AppController {
     this.countInPlayer = new WebAudioCountInPlayer();
 
     // Hidden file pickers
-    // Use application/* + text/plain + text/xml so Android DocumentsUI / Google Drive
-    // enables ZIP-backed (.gp, .mxl), binary (.gp3-.gpx, .cap), XML and AlphaTex (.tex) files
-    // without using "*/*" or "image/*|video/*|audio/*" (which trigger camera/mic prompts).
+    // Android DocumentsUI / Google Drive often ignores wildcards like "application/*" and
+    // checks explicit MIME strings (e.g. ".gp" is a ZIP archive -> "application/zip",
+    // ".gp5" -> "application/octet-stream", ".gp" in mime.types -> "application/x-gnuplot").
+    // Keep "*/*", "image/*", "video/*", and "audio/*" out so Android never prompts for camera/mic.
+    const tabAccept = [
+      '.gp,.gp3,.gp4,.gp5,.gpx,.gtp,.xml,.musicxml,.mxl,.cap,.tex,.mp3',
+      'application/octet-stream',
+      'binary/octet-stream',
+      'application/zip',
+      'application/x-zip-compressed',
+      'application/x-zip',
+      'application/x-guitar-pro',
+      'application/vnd.guitarpro',
+      'application/vnd.guitar-pro',
+      'application/gp',
+      'application/x-gp',
+      'application/gpx+xml',
+      'application/x-gnuplot',
+      'application/xml',
+      'text/xml',
+      'application/vnd.recordare.musicxml',
+      'application/vnd.recordare.musicxml+xml',
+      'text/plain',
+      'text/x-tex',
+      'application/x-tex',
+      'audio/mpeg',
+      'application/*',
+      'text/*',
+    ].join(',');
     this.tabFileInput = this.createHiddenFileInput(
-      '.gp,.gp3,.gp4,.gp5,.gpx,.gtp,.xml,.musicxml,.mxl,.cap,.tex,.mp3,audio/mpeg,application/*,text/plain,text/xml',
+      tabAccept,
       (files) => void this.openPickedEntries(files.map((file) => ({ file }))),
       true
     );
