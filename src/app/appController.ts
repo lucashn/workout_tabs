@@ -189,14 +189,13 @@ export class AppController {
     this.countInPlayer = new WebAudioCountInPlayer();
 
     // Hidden file pickers
-    // On Android Chrome, a single unregistered extension (".workouttab") keeps
-    // SelectFileDialog.noSpecificType() === false (preventing Camera/Microphone intents
-    // and permission prompts) while resolving to an empty MIME list so DocumentsUI /
-    // Google Drive enables ALL files (including .gp, .gp5, .gpx, .mp3, etc.);
-    // openPickedEntries() then enforces exact extension validation in JS.
+    // On Android Chrome, any non-empty `accept` causes SelectFileDialog to send
+    // Intent.EXTRA_MIME_TYPES (and maps unknown extensions to application/octet-stream),
+    // which greys out .gp files on tablets. Omit `accept` on Android so all files can
+    // be selected and rely on our strict JS extension validation in openPickedEntries().
     const androidBrowser = isAndroidBrowser();
     const tabAccept = androidBrowser
-      ? '.workouttab'
+      ? ''
       : '.gp,.gp3,.gp4,.gp5,.gpx,.gtp,.xml,.musicxml,.mxl,.cap,.tex,.mp3,audio/mpeg,application/octet-stream,application/zip';
     this.tabFileInput = this.createHiddenFileInput(
       tabAccept,
@@ -210,7 +209,7 @@ export class AppController {
       }
     );
     this.sfFileInput = this.createHiddenFileInput(
-      androidBrowser ? '.workout-sf' : '.sf2,.sf3',
+      androidBrowser ? '' : '.sf2,.sf3',
       (files) => {
         if (files[0]) void this.handleImportSoundFont(files[0]);
       }
@@ -578,7 +577,9 @@ export class AppController {
   ): HTMLInputElement {
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = accept;
+    if (accept) {
+      input.accept = accept;
+    }
     input.multiple = multiple;
     input.className = 'hidden';
     input.addEventListener('change', () => {
